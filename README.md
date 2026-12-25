@@ -1,18 +1,18 @@
 <div align="center">
 
-<img src="./docs/assets/hero-banner.jpg" alt="Your main coding agent is buried in work while a full-quota Gemini sheep is sunbathing right next door." width="100%" />
+<img src="./docs/assets/hero-banner.jpg" alt="Your main coding agent is buried in work while your idle Gemini Mac App sheep is sunbathing right next door." width="100%" />
 
 # gemini-task-bridge (`gtask`)
 
-### **Your main coding agent is buried in work — while a full-quota Gemini sheep is sunbathing right next door.**
+### **Your main coding agent is buried in work — while your idle Gemini Mac App sheep is sunbathing right next door.**
 
-*Time to put it to pasture. A zero-dependency macOS CLI bridge that wires **Gemini Mac App (Task Mode & image generation)** into your terminal, **Claude Code**, **Antigravity CLI (`agy`)**, **Codex**, **Cursor**, and optionally **Herdr**.*
+*Time to put it to pasture. An unofficial, zero-dependency macOS CLI bridge that wires your local **Gemini Mac App (Task Mode & image generation)** into your terminal, **Claude Code**, **Antigravity CLI (`agy`)**, **Codex**, **Cursor**, and optionally **Herdr**.*
 
 **English** | [简体中文](./README.zh-CN.md)
 
 [![macOS](https://img.shields.io/badge/platform-macOS-black?style=flat-square)](#60-second-quick-start)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-2ea44f?style=flat-square)](#60-second-quick-start)
-[![Zero Dependencies](https://img.shields.io/badge/dependencies-0-5B7CFA?style=flat-square)](#security--privacy)
+[![Zero Dependencies](https://img.shields.io/badge/dependencies-0-5B7CFA?style=flat-square)](#security-privacy--non-goals)
 [![Swift AX](https://img.shields.io/badge/Swift%20AX-~30ms-7C3AED?style=flat-square)](#how-it-works)
 [![License: MIT](https://img.shields.io/badge/license-MIT-F59E0B?style=flat-square)](./LICENSE)
 
@@ -24,11 +24,11 @@
 
 ## Why `gtask`?
 
-Your main CLI coding agent burns through rate limits buried under piles of tasks — while **Gemini Mac App's Task Mode** (local folder read/write + tool execution + high-res image generation) sits in an **independent full-quota pool** right on your Mac. `gtask` bridges them cleanly without window switching or broken copy-paste.
+Your main CLI coding agent burns through rate limits buried under piles of tasks — while **Gemini Mac App's Task Mode** (local folder read/write + tool execution + high-res image generation) sits idle with unused desktop capacity right on your Mac. `gtask` delegates work cleanly across them without window switching or broken copy-paste.
 
 | Before `gtask` | With `gtask` |
 | --- | --- |
-| Main CLI agent hits quota while Gemini Mac App lounges idle | **Put the full-quota pool to work** — herd research, drafts, edits & image gen into Gemini |
+| Main CLI agent hits limits while Gemini Mac App lounges idle | **Offload heavy work to your local Gemini Mac App** — herd research, drafts, edits & image gen |
 | Endless Alt-Tabbing and broken Markdown paste | **Clean file handoff** (`.gtask/inbox` → `.gtask/done`); only a 2-line trigger hits the composer |
 | Staring at image upload spinners, afraid to touch the keyboard | **0.3s focus & clipboard return**; per-image `AXBusyIndicator` tracking submits automatically in the background |
 | One window, one manual task at a time | **Herds of parallel Gemini chats**, tracked by unique sidebar IDs with a leased cross-process lock |
@@ -37,7 +37,7 @@ Your main CLI coding agent burns through rate limits buried under piles of tasks
 
 ## Four Herding Scenarios
 
-### 1. Wake the Flock: Herd Heavy Tasks Over to Your Full-Quota Gemini
+### 1. Wake the Flock: Offload Heavy Tasks to Your Local Gemini Mac App
 
 <p align="center">
   <img src="./docs/assets/scene-1-quota.jpg" alt="Wake the flock and herd heavy tasks to Gemini" width="560" />
@@ -250,12 +250,16 @@ gtask herdr-prompt gemini-worker "@file .gtask/plan-demo.md" --image docs/ref.jp
 
 ---
 
-## Security & Privacy
+## Security, Privacy & Non-Goals
 
 - **100% local execution**: Zero external network calls and zero telemetry.
-- **Public macOS APIs only**: Uses documented `AXUIElement`, `NSWorkspace`, and `NSPasteboard` APIs. Never reads cookies, tokens, or private endpoints.
+- **Public macOS APIs only**: Uses documented `AXUIElement`, `NSWorkspace`, and `NSPasteboard` APIs on your own signed-in desktop app.
 - **Zero runtime dependencies**: Plain Node.js ESM + a single auditable Swift source file ([`src/gemini-ax.swift`](./src/gemini-ax.swift)).
-- **Respects Gemini approval prompts**: Never bypasses interactive safety approvals (surfaces `blocked` state for human confirmation).
+- **What `gtask` does NOT do**:
+  - Does **not** reverse-engineer private APIs/RPCs, capture traffic, or modify `/Applications/Gemini.app`.
+  - Does **not** extract, store, or proxy cookies, OAuth tokens, or account credentials.
+  - Does **not** support multi-account rotation, credential sharing, or rate-limit/quota circumvention.
+  - Does **not** bypass Gemini's interactive safety approval prompts (surfaces `blocked` state for human confirmation).
 
 ## Development & License
 
@@ -264,5 +268,6 @@ npm test          # Run unit tests
 gtask build-ax    # Recompile bin/gemini-ax after editing src/gemini-ax.swift
 ```
 
-This project is an independent open-source tool and is not affiliated with, endorsed by, or sponsored by Google.
+> **Disclaimer**: This is an independent, unofficial open-source project and is not affiliated with, endorsed by, or sponsored by Google LLC. "Gemini" and "Google" are trademarks of Google LLC. This tool interacts solely via local macOS Accessibility APIs with your own signed-in desktop app; users are responsible for complying with applicable Terms of Service and using reasonable request rates.
+
 Released under the [MIT License](./LICENSE).

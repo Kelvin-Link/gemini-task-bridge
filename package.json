@@ -1,7 +1,7 @@
 {
   "name": "gemini-task-bridge",
   "version": "0.1.0",
-  "description": "Bridge CLI AI agents (Antigravity / Claude Code / Herdr / shell) with Gemini Mac App Task Mode via a file-based inbox/done protocol and macOS Accessibility automation.",
+  "description": "Unofficial local macOS CLI bridge for Gemini Mac App (Task Mode & image generation) — wire it into Claude Code, Antigravity, Codex, Cursor, shell, and optionally Herdr.",
   "license": "MIT",
   "type": "module",
   "os": [

@@ -6,13 +6,13 @@
 
 ### **主控 Agent 快被活埋了，旁边那只满血大肥羊还在晒太阳？**
 
-*该叫它起来吃草干活了。适用于 macOS 的零依赖 Gemini 桥接工具——一行命令把 **Gemini Mac App（任务模式 & 生图能力）** 的独立额度池，并入终端以及 **Claude Code**、**Antigravity CLI (`agy`)**、**Codex**、**Cursor** 工作流，让你把 Gemini 额度用得更合理、更彻底。*
+*该叫它起来吃草干活了。适用于 macOS 的非官方、零依赖 Gemini 桥接工具——一行命令把本地 **Gemini Mac App（任务模式 & 生图能力）** 无缝并入终端以及 **Claude Code**、**Antigravity CLI (`agy`)**、**Codex**、**Cursor** 工作流，让桌面端闲置能力与额度用得更合理、更彻底。*
 
 [English](./README.md) | **简体中文**
 
 [![macOS](https://img.shields.io/badge/platform-macOS-black?style=flat-square)](#60-秒快速上手)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-2ea44f?style=flat-square)](#60-秒快速上手)
-[![Zero Dependencies](https://img.shields.io/badge/dependencies-0-5B7CFA?style=flat-square)](#安全与隐私)
+[![Zero Dependencies](https://img.shields.io/badge/dependencies-0-5B7CFA?style=flat-square)](#安全隐私与设计边界)
 [![Swift AX](https://img.shields.io/badge/Swift%20AX-~30ms-7C3AED?style=flat-square)](#工作原理)
 [![License: MIT](https://img.shields.io/badge/license-MIT-F59E0B?style=flat-square)](./LICENSE)
 
@@ -24,11 +24,11 @@
 
 ## 为什么你会需要 `gtask`？
 
-命令行编程 Agent 常常被杂草般的任务压到额度告急，而你 Mac 上开着的 **Gemini Mac App 任务模式**（本地目录读写 + 工具执行 + 高清生图）拥有**独立的满血额度池**，却一直躺在旁边吃灰。`gtask` 把两者无痛打通，彻底告别手工切窗口和复制粘贴。
+命令行编程 Agent 常常被杂草般的任务压到额度告急，而你 Mac 上开着的 **Gemini Mac App 任务模式**（本地目录读写 + 工具执行 + 高清生图）拥有**独立的桌面端能力与使用额度**，却一直躺在旁边吃灰。`gtask` 把两者无痛打通，彻底告别手工切窗口和复制粘贴。
 
 | 以前 | 用了 `gtask` 之后 |
 | --- | --- |
-| 主控 CLI 额度见底汗流浃背，旁边的 Gemini Mac App 还在晒太阳 | **独立额度池互补**，挥一下牧羊杖把重调研、写初稿、改代码、生图派给满血 Gemini |
+| 主控 CLI 额度见底汗流浃背，旁边的 Gemini Mac App 还在晒太阳 | **多端协同分流**，挥一下牧羊杖把重调研、写初稿、改代码、生图派给本地满血 Gemini |
 | 反复切窗口手动复制粘贴，长 Markdown 经常丢格式 | **文件交接协议**（`.gtask/inbox` → `.gtask/done`），输入框只贴 2 行短触发词 |
 | 传几张参考图得死盯上传进度条，不敢切回编辑器 | **0.3 秒还回焦点与剪贴板**，后台逐张追踪 `AXBusyIndicator` 传完自动提交 |
 | 一次只能手动盯一个对话窗口 | **多只羊群并行干活**，跨进程租约锁 + 侧边栏唯一 ID 互不串台 |
@@ -250,12 +250,16 @@ gtask herdr-prompt gemini-worker "@file .gtask/plan-demo.md" --image docs/ref.jp
 
 ---
 
-## 安全与隐私
+## 安全、隐私与设计边界
 
 - **100% 本地运行**：零外部网络请求，零统计上报。
-- **仅使用 macOS 公开 API**：只调用官方文档公开的 `AXUIElement` / `NSWorkspace` / `NSPasteboard`，不读取任何账号 Cookie、Token 或未公开私有接口。
+- **仅使用 macOS 公开 API**：只调用官方文档公开的 `AXUIElement` / `NSWorkspace` / `NSPasteboard`，直接与你本机已登录的官方桌面端交互。
 - **零第三方依赖**：纯原生 Node ESM + 单文件 Swift 源码（[`src/gemini-ax.swift`](./src/gemini-ax.swift)），全量代码透明可审计。
-- **尊重安全审批**：不绕过 Gemini 的人工安全确认弹窗（遇到审批时上报 `blocked` 交由人工确认）。
+- **明确不做什么（Non-Goals）**：
+  - **不**逆向任何私有 API / RPC，**不**抓包或拦截流量，**不**修改 `/Applications/Gemini.app`。
+  - **不**读取、存储或转发任何 Cookie、OAuth Token 或账号凭据。
+  - **不**支持多账号轮询、凭据共享、商业转售或任何形式的限流/配额绕过。
+  - **不**绕过 Gemini 的人工安全确认弹窗（遇到审批时上报 `blocked` 交由人工确认）。
 
 ## 开发与开源协议
 
@@ -264,5 +268,6 @@ npm test          # 运行单元测试
 gtask build-ax    # 修改 src/gemini-ax.swift 后重新编译 bin/gemini-ax
 ```
 
-本项目为独立开源工具，与 Google 无任何关联、认可或赞助关系。
+> **免责声明**：本项目为独立、非官方的开源工具，与 Google LLC 无任何关联、认可或赞助关系。“Gemini” 和 “Google” 为 Google LLC 的商标。本工具仅通过 macOS 本地辅助功能 API 与用户本人已登录的桌面端交互；使用者需自行遵守相关服务条款并保持合理的使用频率。
+
 基于 [MIT License](./LICENSE) 开源。
