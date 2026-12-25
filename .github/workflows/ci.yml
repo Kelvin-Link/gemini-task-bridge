@@ -1,0 +1,23 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test-and-build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run unit tests
+        run: npm test
+      - name: Compile native Swift AX helper
+        run: node ./bin/gtask.mjs build-ax
+      - name: Verify CLI help and version
+        run: |
+          node ./bin/gtask.mjs --version
+          node ./bin/gtask.mjs help > /dev/null

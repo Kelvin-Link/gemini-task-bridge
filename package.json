@@ -1,0 +1,48 @@
+{
+  "name": "gemini-task-bridge",
+  "version": "0.1.0",
+  "description": "Bridge CLI AI agents (Antigravity / Claude Code / Herdr / shell) with Gemini Mac App Task Mode via a file-based inbox/done protocol and macOS Accessibility automation.",
+  "license": "MIT",
+  "type": "module",
+  "os": [
+    "darwin"
+  ],
+  "bin": {
+    "gtask": "./bin/gtask.mjs"
+  },
+  "files": [
+    "bin/gtask.mjs",
+    "src/",
+    "skills/",
+    "scripts/sample-task.md",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "postinstall": "node ./bin/gtask.mjs build-ax --optional",
+    "build-ax": "node ./bin/gtask.mjs build-ax",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Kelvin-Link/gemini-task-bridge.git"
+  },
+  "homepage": "https://github.com/Kelvin-Link/gemini-task-bridge#readme",
+  "bugs": {
+    "url": "https://github.com/Kelvin-Link/gemini-task-bridge/issues"
+  },
+  "keywords": [
+    "gemini",
+    "macos",
+    "accessibility",
+    "cli",
+    "agent",
+    "herdr",
+    "antigravity",
+    "automation"
+  ]
+}

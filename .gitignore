@@ -1,0 +1,6 @@
+.DS_Store
+.gtask/
+bin/gemini-ax
+generated/
+node_modules/
+smoke-output.txt
