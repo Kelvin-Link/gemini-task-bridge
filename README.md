@@ -37,53 +37,58 @@ Your main CLI coding agent burns through rate limits buried under piles of tasks
 
 ## Four Herding Scenarios
 
-<table>
-  <tr>
-    <td width="44%" align="center">
-      <img src="./docs/assets/scene-1-quota.jpg" alt="Wake the flock and herd heavy tasks to Gemini" width="100%" />
-    </td>
-    <td width="56%">
-      <h3>1. Wake the Flock: Herd Heavy Tasks Over to Your Full-Quota Gemini</h3>
-      <p>Install the bundled skill once (<code>gtask install-skill</code>) and let <strong>Claude Code</strong>, <strong>Antigravity (<code>agy</code>)</strong>, <strong>Codex</strong>, or <strong>Cursor</strong> write a structured plan, dispatch it to Gemini Mac App, wait for the receipt, and review the diff — <strong>no Herdr required</strong>.</p>
-<pre lang="bash"><code>gtask install-skill
-gtask dispatch --file plan.md --workspace "$PWD" --new --wait</code></pre>
-    </td>
-  </tr>
-  <tr>
-    <td width="56%">
-      <h3>2. Toss Reference Images In, Collect High-Res Art Locally</h3>
-      <p>Pass one or more <code>--image</code> files (or declare <code>images:</code> in Markdown frontmatter). <code>gtask</code> selects files natively via <code>NSOpenPanel</code>, waits for every upload spinner to clear before submitting, and exports generated images straight to disk.</p>
-<pre lang="bash"><code>gtask dispatch --file brief.md --image refs/1.jpg --image refs/2.png --new --wait
-gtask save-images --out generated --prefix hero --all</code></pre>
-    </td>
-    <td width="44%" align="center">
-      <img src="./docs/assets/scene-2-images.jpg" alt="Toss reference images in and collect high-res exports" width="100%" />
-    </td>
-  </tr>
-  <tr>
-    <td width="44%" align="center">
-      <img src="./docs/assets/scene-3-parallel.jpg" alt="0.3s focus return while three fluffy Gemini clones work in parallel" width="100%" />
-    </td>
-    <td width="56%">
-      <h3>3. 0.3s Focus Return: Sip Coffee in Peace While Three Clones Work</h3>
-      <p>Your clipboard is backed up and restored in ~0.3s, focus returns to your terminal immediately while large images finish uploading in the background, and a leased cross-process lock lets multiple Gemini workers graze through tasks in parallel.</p>
-<pre lang="bash"><code>gtask conversations
+### 1. Wake the Flock: Herd Heavy Tasks Over to Your Full-Quota Gemini
+
+<p align="center">
+  <img src="./docs/assets/scene-1-quota.jpg" alt="Wake the flock and herd heavy tasks to Gemini" width="560" />
+</p>
+
+Install the bundled skill once (`gtask install-skill`) and let **Claude Code**, **Antigravity (`agy`)**, **Codex**, or **Cursor** write a structured plan, dispatch it to Gemini Mac App, wait for the receipt, and review the diff — **no Herdr required**.
+
+```bash
+gtask install-skill
+gtask dispatch --file plan.md --workspace "$PWD" --new --wait
+```
+
+### 2. Toss Reference Images In, Collect High-Res Art Locally
+
+<p align="center">
+  <img src="./docs/assets/scene-2-images.jpg" alt="Toss reference images in and collect high-res exports" width="560" />
+</p>
+
+Pass one or more `--image` files (or declare `images:` in Markdown frontmatter). `gtask` selects files natively via `NSOpenPanel`, waits for every upload spinner to clear before submitting, and exports generated images straight to disk.
+
+```bash
+gtask dispatch --file brief.md --image refs/1.jpg --image refs/2.png --new --wait
+gtask save-images --out generated --prefix hero --all
+```
+
+### 3. 0.3s Focus Return: Sip Coffee in Peace While Three Clones Work
+
+<p align="center">
+  <img src="./docs/assets/scene-3-parallel.jpg" alt="0.3s focus return while three fluffy Gemini clones work in parallel" width="560" />
+</p>
+
+Your clipboard is backed up and restored in ~0.3s, focus returns to your terminal immediately while large images finish uploading in the background, and a leased cross-process lock lets multiple Gemini workers graze through tasks in parallel.
+
+```bash
+gtask conversations
 gtask switch sidebar.conversation.c_xxxxxxxx
-gtask read-last --via-copy --conversation sidebar.conversation.c_xxxxxxxx</code></pre>
-    </td>
-  </tr>
-  <tr>
-    <td width="56%">
-      <h3>4. Optional Herdr Upgrade: Your Multi-Worker Digital Ranch Console</h3>
-      <p><strong>No Herdr required</strong> for any core CLI feature. If you already orchestrate agents with <code>herdr</code>, <code>gtask herdr-agent</code> turns each Gemini chat into a first-class monitored worker with live <code>idle</code> / <code>working</code> / <code>blocked</code> status lights and desktop approval alerts.</p>
-<pre lang="bash"><code>gtask herdr-agent --name gemini-worker --new
-gtask herdr-prompt gemini-worker "@file .gtask/plan.md" --wait</code></pre>
-    </td>
-    <td width="44%" align="center">
-      <img src="./docs/assets/scene-4-herdr.jpg" alt="Herdr multi-worker digital ranch console" width="100%" />
-    </td>
-  </tr>
-</table>
+gtask read-last --via-copy --conversation sidebar.conversation.c_xxxxxxxx
+```
+
+### 4. Optional Herdr Upgrade: Your Multi-Worker Digital Ranch Console
+
+<p align="center">
+  <img src="./docs/assets/scene-4-herdr.jpg" alt="Herdr multi-worker digital ranch console" width="560" />
+</p>
+
+**No Herdr required** for any core CLI feature. If you already orchestrate agents with `herdr`, `gtask herdr-agent` turns each Gemini chat into a first-class monitored worker with live `idle` / `working` / `blocked` status lights and desktop approval alerts.
+
+```bash
+gtask herdr-agent --name gemini-worker --new
+gtask herdr-prompt gemini-worker "@file .gtask/plan.md" --wait
+```
 
 ---
 

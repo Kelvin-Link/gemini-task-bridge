@@ -37,53 +37,58 @@
 
 ## 四大放牧场景
 
-<table>
-  <tr>
-    <td width="44%" align="center">
-      <img src="./docs/assets/scene-1-quota.jpg" alt="唤醒满血大肥羊啃掉杂草与重活" width="100%" />
-    </td>
-    <td width="56%">
-      <h3>1. 别让额度吃灰：挥一下牧羊杖，叫醒满血大肥羊啃掉脏活累活</h3>
-      <p>一行命令安装内置 Skill（<code>gtask install-skill</code>），让 <strong>Claude Code</strong>、<strong>Antigravity (<code>agy</code>)</strong>、<strong>Codex</strong>、<strong>Cursor</strong> 自动写好计划、派给 Gemini Mac App 执行、等回执回来再验 Diff——<strong>无需安装 Herdr</strong>。</p>
-<pre lang="bash"><code>gtask install-skill
-gtask dispatch --file plan.md --workspace "$PWD" --new --wait</code></pre>
-    </td>
-  </tr>
-  <tr>
-    <td width="56%">
-      <h3>2. 参考图丢进漏斗，坐等绵羊小画家把高清成品送进本地目录</h3>
-      <p>通过 <code>--image</code>（或任务 Markdown 的 YAML frontmatter <code>images:</code>）批量投喂参考图；原生监测每张图的上传进度确认完成后自动提交，生成完毕一键批量导出到本地。</p>
-<pre lang="bash"><code>gtask dispatch --file brief.md --image refs/1.jpg --image refs/2.png --new --wait
-gtask save-images --out generated --prefix hero --all</code></pre>
-    </td>
-    <td width="44%" align="center">
-      <img src="./docs/assets/scene-2-images.jpg" alt="投喂参考图并由绵羊小画家自动导图落盘" width="100%" />
-    </td>
-  </tr>
-  <tr>
-    <td width="44%" align="center">
-      <img src="./docs/assets/scene-3-parallel.jpg" alt="0.3 秒还回焦点喝咖啡，后台三只绵羊分身并行狂敲" width="100%" />
-    </td>
-    <td width="56%">
-      <h3>3. 0.3 秒还回焦点：你安心喝咖啡写代码，后台三只肥羊并行狂敲</h3>
-      <p>剪贴板仅借用 ~0.3 秒立刻无损还原，贴完立刻把焦点还给终端；大图在后台静默上传并自动提交。配合跨进程租约锁，你可以同时放出多只 Gemini 分身并行调研、写代码、画图。</p>
-<pre lang="bash"><code>gtask conversations
+### 1. 别让额度吃灰：挥一下牧羊杖，叫醒满血大肥羊啃掉脏活累活
+
+<p align="center">
+  <img src="./docs/assets/scene-1-quota.jpg" alt="唤醒满血大肥羊啃掉杂草与重活" width="560" />
+</p>
+
+一行命令安装内置 Skill（`gtask install-skill`），让 **Claude Code**、**Antigravity (`agy`)**、**Codex**、**Cursor** 自动写好计划、派给 Gemini Mac App 执行、等回执回来再验 Diff——**无需安装 Herdr**。
+
+```bash
+gtask install-skill
+gtask dispatch --file plan.md --workspace "$PWD" --new --wait
+```
+
+### 2. 参考图丢进漏斗，坐等绵羊小画家把高清成品送进本地目录
+
+<p align="center">
+  <img src="./docs/assets/scene-2-images.jpg" alt="投喂参考图并由绵羊小画家自动导图落盘" width="560" />
+</p>
+
+通过 `--image`（或任务 Markdown 的 YAML frontmatter `images:`）批量投喂参考图；原生监测每张图的上传进度确认完成后自动提交，生成完毕一键批量导出到本地。
+
+```bash
+gtask dispatch --file brief.md --image refs/1.jpg --image refs/2.png --new --wait
+gtask save-images --out generated --prefix hero --all
+```
+
+### 3. 0.3 秒还回焦点：你安心喝咖啡写代码，后台三只肥羊并行狂敲
+
+<p align="center">
+  <img src="./docs/assets/scene-3-parallel.jpg" alt="0.3 秒还回焦点喝咖啡，后台三只绵羊分身并行狂敲" width="560" />
+</p>
+
+剪贴板仅借用 ~0.3 秒立刻无损还原，贴完立刻把焦点还给终端；大图在后台静默上传并自动提交。配合跨进程租约锁，你可以同时放出多只 Gemini 分身并行调研、写代码、画图。
+
+```bash
+gtask conversations
 gtask switch sidebar.conversation.c_xxxxxxxx
-gtask read-last --via-copy --conversation sidebar.conversation.c_xxxxxxxx</code></pre>
-    </td>
-  </tr>
-  <tr>
-    <td width="56%">
-      <h3>4. 装上 Herdr（可选）：秒变带状态灯与审批提醒的数字牧场指挥台</h3>
-      <p><strong>不装 Herdr 也能用全部核心功能</strong>。如果你本来就用 <code>herdr</code>（名副其实的“牧羊人”）编排多 Agent，<code>gtask herdr-agent</code> 会把每个 Gemini 对话变成受监控的羊群 Worker，自带 <code>idle</code> / <code>working</code> / <code>blocked</code> 状态灯与安全审批桌面提醒。</p>
-<pre lang="bash"><code>gtask herdr-agent --name gemini-worker --new
-gtask herdr-prompt gemini-worker "@file .gtask/plan.md" --wait</code></pre>
-    </td>
-    <td width="44%" align="center">
-      <img src="./docs/assets/scene-4-herdr.jpg" alt="数字牧场指挥台：Herdr 多 Worker 状态灯与审批提醒" width="100%" />
-    </td>
-  </tr>
-</table>
+gtask read-last --via-copy --conversation sidebar.conversation.c_xxxxxxxx
+```
+
+### 4. 装上 Herdr（可选）：秒变带状态灯与审批提醒的数字牧场指挥台
+
+<p align="center">
+  <img src="./docs/assets/scene-4-herdr.jpg" alt="数字牧场指挥台：Herdr 多 Worker 状态灯与审批提醒" width="560" />
+</p>
+
+**不装 Herdr 也能用全部核心功能**。如果你本来就用 `herdr`（名副其实的“牧羊人”）编排多 Agent，`gtask herdr-agent` 会把每个 Gemini 对话变成受监控的羊群 Worker，自带 `idle` / `working` / `blocked` 状态灯与安全审批桌面提醒。
+
+```bash
+gtask herdr-agent --name gemini-worker --new
+gtask herdr-prompt gemini-worker "@file .gtask/plan.md" --wait
+```
 
 ---
 
