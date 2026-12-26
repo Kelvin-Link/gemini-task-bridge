@@ -131,4 +131,30 @@ test('classifyBackgroundSidebarState handles foreground, working background, per
     convId
   );
   assert.equal(bgReady.action, 'deep-inspect');
+
+  const bgNeedsAttention = classifyBackgroundSidebarState(
+    {
+      running: true,
+      activeConversationId: otherId,
+      sidebarConversations: [{ id: convId, title: 'Task A', status: 'needs-attention', selected: false }],
+    },
+    convId
+  );
+  assert.equal(bgNeedsAttention.action, 'classified');
+  assert.equal(bgNeedsAttention.result.state, 'blocked');
+  assert.match(bgNeedsAttention.result.reason, /Task A/);
+
+  // When sidebar is collapsed (activeConversationId is null) but conversationId is known,
+  // must NOT treat the active window as foreground; must deep-inspect to verify conversation.
+  const sidebarCollapsed = classifyBackgroundSidebarState(
+    {
+      running: true,
+      activeConversationId: null,
+      sidebarConversations: [],
+    },
+    convId
+  );
+  assert.equal(sidebarCollapsed.action, 'deep-inspect');
+  assert.equal(sidebarCollapsed.conv, null);
+  assert.match(sidebarCollapsed.reason, /Sidebar collapsed/);
 });

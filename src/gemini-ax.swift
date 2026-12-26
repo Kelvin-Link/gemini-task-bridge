@@ -17,6 +17,7 @@ struct InspectResult: Codable {
     var windowCount: Int
     var windowTitle: String?
     var activeConversationId: String?
+    var activeConversationStatus: String?
     var hasComposer: Bool
     var composerDescription: String?
     var composerFocused: Bool
@@ -34,6 +35,8 @@ struct InspectResult: Codable {
     var planStatus: String?
     var needsApproval: Bool
     var approvalButtons: [String]
+    var approvalReason: String?
+    var approvalPrompt: String?
     var failedTurnErrorCount: Int
     var failedTurnError: String?
     var copyButtonCount: Int
@@ -95,6 +98,20 @@ struct SaveImagesResult: Codable {
     var outDir: String
     var cardCount: Int
     var savedFiles: [String]
+    var restoredFocusTo: String?
+    var error: String?
+}
+
+struct ApproveResult: Codable {
+    var ok: Bool
+    var conversationId: String?
+    var decision: String
+    var matchedButton: String?
+    var availableButtons: [String]
+    var approvalPrompt: String?
+    var cleared: Bool
+    var stillNeedsApproval: Bool
+    var activatedApp: Bool
     var restoredFocusTo: String?
     var error: String?
 }
@@ -777,9 +794,7 @@ func normalizeConversationId(_ raw: String) -> String {
 }
 
 func classifySidebarDescription(_ desc: String) -> (title: String, status: String) {
-    let trimmed = desc.trimmingCharacters(in: .whitespacesAndNewlines)
-    let workingSuffixes = ["，进行中", ", in progress", " - in progress"]
-    let readySuffixes = ["，准备就绪", ", ready", " - ready"]
+    var working = desc.trimmingCharacters(in: .whitespacesAndNewlines)
 
     func unwrapQuotes(_ s: String) -> String {
         var t = s.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -789,19 +804,106 @@ func classifySidebarDescription(_ desc: String) -> (title: String, status: Strin
         return t
     }
 
-    for suffix in workingSuffixes {
-        if trimmed.hasSuffix(suffix) {
-            let base = String(trimmed.dropLast(suffix.count))
-            return (unwrapQuotes(base), "working")
+    func stripTrailingToken(_ text: String, tokens: [String]) -> (matched: Bool, rest: String) {
+        let lower = text.lowercased()
+        let seps = ["，", ", ", ",", " - "]
+        for token in tokens {
+            let tLower = token.lowercased()
+            for sep in seps {
+                let suffix = sep + tLower
+                if lower.hasSuffix(suffix) {
+                    let rest = String(text.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    return (true, rest)
+                }
+            }
+        }
+        return (false, text)
+    }
+
+    // Strip non-status trailing metadata badges (pinned / unread) so status suffixes underneath are still recognized.
+    let metaTokens = ["已固定", "pinned", "未读", "unread"]
+    var detectedStatus: String? = nil
+
+    let statusMatchers: [(status: String, tokens: [String])] = [
+        ("needs-attention", [
+            "需要注意", "需要输入内容", "需要回应", "需要你处理", "需要处理", "正在等待输入", "正在等待你输入", "等待输入",
+            "needs attention", "needs input", "waiting for input", "waiting for your input"
+        ]),
+        ("working", ["进行中", "in progress"]),
+        ("failed", ["失败", "failed"]),
+        ("ready", ["准备就绪", "已就绪", "ready"]),
+    ]
+
+    for _ in 0..<4 {
+        var progressed = false
+        for matcher in statusMatchers {
+            let res = stripTrailingToken(working, tokens: matcher.tokens)
+            if res.matched {
+                if detectedStatus == nil {
+                    detectedStatus = matcher.status
+                }
+                working = res.rest
+                progressed = true
+                break
+            }
+        }
+        if progressed { continue }
+        let metaRes = stripTrailingToken(working, tokens: metaTokens)
+        if metaRes.matched {
+            working = metaRes.rest
+            progressed = true
+        }
+        if !progressed { break }
+    }
+
+    if let status = detectedStatus {
+        return (unwrapQuotes(working), status)
+    }
+    return (desc.trimmingCharacters(in: .whitespacesAndNewlines), "idle")
+}
+
+func normalizeApprovalLabel(_ raw: String) -> String {
+    var s = raw
+        .replacingOccurrences(of: "\u{2019}", with: "'")
+        .replacingOccurrences(of: "\u{2018}", with: "'")
+        .replacingOccurrences(of: "\r\n", with: " ")
+        .replacingOccurrences(of: "\r", with: " ")
+        .replacingOccurrences(of: "\n", with: " ")
+        .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    // Strip trailing shortcut annotations like " (Esc)" / "（Esc）" / "（Return）" / " (Enter)" / " (↩)" / ", Return" / "，Return"
+    let suffixes = [
+        " (Esc)", "（Esc）", ", Esc", "，Esc",
+        " (Return)", "（Return）", ", Return", "，Return",
+        " (Enter)", "（Enter）",
+        " (⏎)", "（⏎）",
+        " (↩)", "（↩）"
+    ]
+    var changed = true
+    while changed {
+        changed = false
+        let lower = s.lowercased()
+        for suffix in suffixes {
+            if lower.hasSuffix(suffix.lowercased()) {
+                s = String(s.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                changed = true
+                break
+            }
         }
     }
-    for suffix in readySuffixes {
-        if trimmed.hasSuffix(suffix) {
-            let base = String(trimmed.dropLast(suffix.count))
-            return (unwrapQuotes(base), "ready")
-        }
+    return s.lowercased()
+}
+
+func isNeedsAttentionStatusText(_ raw: String?) -> Bool {
+    guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+        return false
     }
-    return (trimmed, "idle")
+    let lower = normalizeApprovalLabel(raw)
+    let keywords = [
+        "需要注意", "需要输入", "需要回应", "需要你处理", "需要你协助", "等待输入", "等待你输入", "等待批准", "等待授权",
+        "needs attention", "needs input", "waiting for input", "waiting for your input", "needs your help"
+    ]
+    return keywords.contains { lower.contains($0) }
 }
 
 func collectSidebarConversations(_ win: AXUIElement, maxCount: Int = 50) -> [(elem: AXUIElement, info: ConversationInfo)] {
@@ -855,17 +957,301 @@ func ensureSidebarOpen(_ win: AXUIElement) -> Bool {
     return false
 }
 
+struct ApprovalControl {
+    var elem: AXUIElement
+    var role: String
+    var id: String
+    var label: String
+    var normLabel: String
+    var help: String
+    var kind: String // "explicit-allow" | "always-allow" | "allow" | "deny"
+    var inSheet: Bool = false
+}
+
+func isElementExplicitlyDisabled(_ elem: AXUIElement) -> Bool {
+    var val: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(elem, kAXEnabledAttribute as CFString, &val) == .success,
+          let n = val as? NSNumber else {
+        return false
+    }
+    return !n.boolValue
+}
+
+func isElementInvalidated(_ elem: AXUIElement) -> Bool {
+    var ref: CFTypeRef?
+    let err = AXUIElementCopyAttributeValue(elem, kAXRoleAttribute as CFString, &ref)
+    return err == .invalidUIElement
+}
+
+func isElementInSheet(_ elem: AXUIElement) -> Bool {
+    var cur = elem
+    for _ in 0..<12 {
+        let role = axString(cur, kAXRoleAttribute) ?? ""
+        if role == (kAXSheetRole as String) { return true }
+        if role == (kAXWindowRole as String) { return false }
+        guard let parent = axParent(cur) else { break }
+        cur = parent
+    }
+    return false
+}
+
+let kTopLevelContainerRoles: Set<String> = [
+    kAXWindowRole as String,
+    kAXSplitGroupRole as String,
+    kAXScrollAreaRole as String,
+    kAXApplicationRole as String
+]
+
+func scopedAncestors(of elem: AXUIElement, maxLevels: Int = 4) -> [AXUIElement] {
+    var out: [AXUIElement] = []
+    var cur = elem
+    for _ in 0..<maxLevels {
+        guard let parent = axParent(cur) else { break }
+        let role = axString(parent, kAXRoleAttribute) ?? ""
+        if kTopLevelContainerRoles.contains(role) { break }
+        out.append(parent)
+        cur = parent
+    }
+    return out
+}
+
+func sharesNearbyContainer(_ a: AXUIElement, _ b: AXUIElement, maxLevels: Int = 4) -> Bool {
+    let ancA = scopedAncestors(of: a, maxLevels: maxLevels)
+    let ancB = scopedAncestors(of: b, maxLevels: maxLevels)
+    for pa in ancA {
+        for pb in ancB {
+            if CFEqual(pa, pb) { return true }
+        }
+    }
+    return false
+}
+
+let kDestructiveDialogKeywords: [String] = [
+    "删除对话", "删除此", "delete this chat", "delete chat",
+    "确定要退出", "退出登录", "log out", "sign out",
+    "清空", "清除所有", "clear all"
+]
+
+func isDestructiveDialogText(_ text: String?) -> Bool {
+    guard let raw = text, !raw.isEmpty else { return false }
+    let norm = normalizeApprovalLabel(raw)
+    if kDestructiveDialogKeywords.contains(where: { norm.contains($0) }) {
+        return true
+    }
+    if norm.range(of: "\\breset\\b", options: [.regularExpression, .caseInsensitive]) != nil {
+        return true
+    }
+    return false
+}
+
+func extractApprovalCardPrompt(around elem: AXUIElement) -> String? {
+    var cur = elem
+    var bestTexts: [String] = []
+    for _ in 0..<4 {
+        guard let parent = axParent(cur) else { break }
+        let pRole = axString(parent, kAXRoleAttribute) ?? ""
+        if pRole == (kAXWindowRole as String) || pRole == (kAXSplitGroupRole as String) || pRole == (kAXScrollAreaRole as String) {
+            break
+        }
+        let descendants = collectElements(parent, maxDepth: 6)
+        if descendants.count > 80 { break }
+        var texts: [String] = []
+        var seen: Set<String> = []
+        for d in descendants {
+            let r = axString(d, kAXRoleAttribute) ?? ""
+            var candidate = ""
+            if r == (kAXHeadingRole as String) {
+                candidate = (axString(d, kAXDescriptionAttribute) ?? axString(d, kAXTitleAttribute) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            } else if r == (kAXStaticTextRole as String) {
+                candidate = (axString(d, kAXValueAttribute) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if candidate.isEmpty { continue }
+            if candidate.hasPrefix("请审核你认为可能敏感") || candidate.hasPrefix("Review actions and info") { continue }
+            if candidate == "正在等待输入" || candidate == "正在等待你输入" || candidate == "Waiting for input" || candidate == "Waiting for your input" { continue }
+            if seen.insert(candidate).inserted {
+                texts.append(candidate)
+            }
+        }
+        if !texts.isEmpty {
+            bestTexts = texts
+            if texts.count >= 2 || pRole == (kAXSheetRole as String) {
+                break
+            }
+        }
+        cur = parent
+    }
+    guard !bestTexts.isEmpty else { return nil }
+    let joined = bestTexts.prefix(5).joined(separator: " | ")
+    return String(joined.prefix(320))
+}
+
+let kExplicitPermissionLabels: Set<String> = [
+    "在此对话中允许", "允许一次", "仅允许一次", "允许此操作",
+    "allow once", "allow for this chat", "allow in this chat",
+    "allow in this conversation", "allow for this conversation",
+    "allow this action"
+]
+let kPositiveApprovalLabels: Set<String> = [
+    "允许", "批准", "同意", "确认", "确认执行", "继续",
+    "allow", "approve", "confirm", "continue"
+]
+let kNegativeApprovalLabels: Set<String> = [
+    "不允许", "拒绝", "取消", "暂不", "不用了",
+    "don't allow", "do not allow", "deny", "decline", "cancel", "not now", "no thanks"
+]
+let kProgressWaitingLabels: Set<String> = [
+    "需要输入内容", "正在等待输入", "正在等待你输入", "需要回应",
+    "needs input", "waiting for input", "waiting for your input"
+]
+let kIgnoredApprovalChromeIds: Set<String> = [
+    "send_button", "stop_button", "mic_button", "copy-button",
+    "sidebar_toggle", "sidebar_header_search", "tab_stop_model_selector",
+    "more_button", "omnichatOverviewButton", "thumb-up-unselected",
+    "thumb-down-unselected", "thumb-up-selected", "thumb-down-selected",
+    "codeModeSwitcherButton", "codeModeExitButton", "chat-input-mode-assign"
+]
+
+func classifyApprovalLabelAndHelp(rawLabel: String, help: String) -> (label: String, normLabel: String, kind: String)? {
+    let normLabel = normalizeApprovalLabel(rawLabel)
+    let normHelp = normalizeApprovalLabel(help)
+
+    if normLabel == "始终允许" || normLabel == "always allow"
+        || normHelp.contains("始终允许") || normHelp.contains("always allow") {
+        let display = !rawLabel.isEmpty ? rawLabel : help
+        return (display, normalizeApprovalLabel(display), "always-allow")
+    }
+
+    if !normLabel.isEmpty {
+        if kExplicitPermissionLabels.contains(normLabel) {
+            return (rawLabel, normLabel, "explicit-allow")
+        }
+        if kPositiveApprovalLabels.contains(normLabel) {
+            return (rawLabel, normLabel, "allow")
+        }
+        if kNegativeApprovalLabels.contains(normLabel) {
+            return (rawLabel, normLabel, "deny")
+        }
+    }
+
+    if normHelp == "允许此操作" || normHelp == "allow this action" {
+        let display = !rawLabel.isEmpty ? rawLabel : help
+        return (display, normalizeApprovalLabel(display), "allow")
+    }
+    if normHelp == "不允许此操作" || normHelp == "don't allow this action" || normHelp == "do not allow this action" {
+        let display = !rawLabel.isEmpty ? rawLabel : help
+        return (display, normalizeApprovalLabel(display), "deny")
+    }
+
+    return nil
+}
+
+func classifyApprovalControl(_ elem: AXUIElement) -> (control: ApprovalControl?, progressWaiting: String?) {
+    guard let role = axString(elem, kAXRoleAttribute) else { return (nil, nil) }
+    guard role == (kAXButtonRole as String) || role == (kAXMenuButtonRole as String) || role == (kAXPopUpButtonRole as String) else {
+        return (nil, nil)
+    }
+    if isElementExplicitlyDisabled(elem) {
+        return (nil, nil)
+    }
+    let id = axString(elem, kAXIdentifierAttribute) ?? ""
+    if kIgnoredApprovalChromeIds.contains(id) || id.hasPrefix("sidebar.conversation.") || id.hasPrefix("tab_stop_rich_image_card_") {
+        return (nil, nil)
+    }
+    let title = axString(elem, kAXTitleAttribute) ?? ""
+    let desc = axString(elem, kAXDescriptionAttribute) ?? ""
+    let help = axString(elem, kAXHelpAttribute) ?? ""
+
+    let rawLabel = !title.isEmpty ? title : (!desc.isEmpty && desc != "按钮" && desc.lowercased() != "button" ? desc : "")
+    let normLabel = normalizeApprovalLabel(rawLabel)
+
+    var progressWaiting: String? = nil
+    if !normLabel.isEmpty && kProgressWaitingLabels.contains(normLabel) {
+        progressWaiting = rawLabel
+    }
+
+    guard let classified = classifyApprovalLabelAndHelp(rawLabel: rawLabel, help: help) else {
+        return (nil, progressWaiting)
+    }
+    return (
+        ApprovalControl(
+            elem: elem,
+            role: role,
+            id: id,
+            label: classified.label,
+            normLabel: classified.normLabel,
+            help: help,
+            kind: classified.kind,
+            inSheet: isElementInSheet(elem)
+        ),
+        progressWaiting
+    )
+}
+
+func filterValidApprovalControls(_ controls: [ApprovalControl]) -> (controls: [ApprovalControl], prompt: String?) {
+    guard !controls.isEmpty else { return ([], nil) }
+    var scoped: [ApprovalControl] = []
+    for ctrl in controls {
+        if ctrl.kind == "explicit-allow" || ctrl.kind == "always-allow" {
+            scoped.append(ctrl)
+        } else if ctrl.kind == "allow" {
+            let paired = controls.contains { other in
+                (other.kind == "deny" || other.kind == "explicit-allow" || other.kind == "always-allow")
+                    && sharesNearbyContainer(ctrl.elem, other.elem)
+            }
+            if paired { scoped.append(ctrl) }
+        } else if ctrl.kind == "deny" {
+            let paired = controls.contains { other in
+                (other.kind == "allow" || other.kind == "explicit-allow" || other.kind == "always-allow")
+                    && sharesNearbyContainer(ctrl.elem, other.elem)
+            }
+            if paired { scoped.append(ctrl) }
+        }
+    }
+    guard !scoped.isEmpty else { return ([], nil) }
+
+    var safeControls: [ApprovalControl] = []
+    var firstPrompt: String? = nil
+    for ctrl in scoped {
+        let prompt = extractApprovalCardPrompt(around: ctrl.elem)
+        if isDestructiveDialogText(prompt) {
+            continue
+        }
+        if firstPrompt == nil, let p = prompt {
+            firstPrompt = p
+        }
+        safeControls.append(ctrl)
+    }
+
+    let hasExplicit = safeControls.contains { $0.kind == "explicit-allow" || $0.kind == "always-allow" }
+    let hasAllow = safeControls.contains { $0.kind == "allow" }
+    let hasDeny = safeControls.contains { $0.kind == "deny" }
+    guard hasExplicit || (hasAllow && hasDeny) else {
+        return ([], nil)
+    }
+    return (safeControls, firstPrompt)
+}
+
+func collectInspectableElements(_ appElem: AXUIElement, mainWin: AXUIElement) -> [AXUIElement] {
+    var elems = collectElements(mainWin)
+    for sheet in axSheets(mainWin) {
+        let sid = axString(sheet, kAXIdentifierAttribute) ?? ""
+        if sid == "open-panel" || sid == "save-panel" { continue }
+        elems.append(contentsOf: collectElements(sheet, maxDepth: 12))
+    }
+    return elems
+}
+
 func inspect() -> InspectResult {
     let trusted = AXIsProcessTrusted()
     let frontmost = NSWorkspace.shared.frontmostApplication?.localizedName
     guard let app = findGeminiApp() else {
         return InspectResult(
             running: false, trusted: trusted, frontmostApp: frontmost,
-            windowCount: 0, windowTitle: nil, activeConversationId: nil, hasComposer: false,
+            windowCount: 0, windowTitle: nil, activeConversationId: nil, activeConversationStatus: nil, hasComposer: false,
             composerDescription: nil, composerFocused: false, composerTextLength: 0,
             attachedContext: nil, attachedFiles: [], uploadingFiles: [], isTaskMode: false, isAntigravityMode: false,
             hasModelSelector: false, selectedModel: nil, modelSelectorDescription: nil, hasMicButton: false, hasStopButton: false,
-            planStatus: nil, needsApproval: false, approvalButtons: [],
+            planStatus: nil, needsApproval: false, approvalButtons: [], approvalReason: nil, approvalPrompt: nil,
             failedTurnErrorCount: 0, failedTurnError: nil,
             copyButtonCount: 0, recentConversations: [], sidebarConversations: [],
             latestResponsePreview: nil
@@ -876,11 +1262,11 @@ func inspect() -> InspectResult {
     let wins = axWindows(appElem)
     var res = InspectResult(
         running: true, trusted: trusted, frontmostApp: frontmost,
-        windowCount: wins.count, windowTitle: nil, activeConversationId: nil, hasComposer: false,
+        windowCount: wins.count, windowTitle: nil, activeConversationId: nil, activeConversationStatus: nil, hasComposer: false,
         composerDescription: nil, composerFocused: false, composerTextLength: 0,
         attachedContext: nil, attachedFiles: [], uploadingFiles: [], isTaskMode: false, isAntigravityMode: false,
         hasModelSelector: false, selectedModel: nil, modelSelectorDescription: nil, hasMicButton: false, hasStopButton: false,
-        planStatus: nil, needsApproval: false, approvalButtons: [],
+        planStatus: nil, needsApproval: false, approvalButtons: [], approvalReason: nil, approvalPrompt: nil,
         failedTurnErrorCount: 0, failedTurnError: nil,
         copyButtonCount: 0, recentConversations: readRecentConversations(appElem),
         sidebarConversations: [], latestResponsePreview: nil
@@ -892,22 +1278,25 @@ func inspect() -> InspectResult {
     res.windowTitle = axString(win, kAXTitleAttribute)
     let sidebarItems = collectSidebarConversations(win, maxCount: 30)
     res.sidebarConversations = sidebarItems.map { $0.info }
-    res.activeConversationId = res.sidebarConversations.first(where: { $0.selected })?.id
+    if let activeConv = res.sidebarConversations.first(where: { $0.selected }) {
+        res.activeConversationId = activeConv.id
+        res.activeConversationStatus = activeConv.status
+    }
 
-    let elems = collectElements(win)
+    let elems = collectInspectableElements(appElem, mainWin: win)
     var sawRemoveChip = false
     var responseTexts: [String] = []
-    let approvalKeywords = [
-        "允许", "批准", "同意", "确认执行", "Allow", "Approve", "Confirm", "Continue",
-        "拒绝", "Deny", "取消", "Cancel", "不允许", "Don't Allow"
-    ]
+
+    var matchedControls: [ApprovalControl] = []
+    var sawProgressWaitingButton: String? = nil
+    var sawTrailingWaitingBanner: String? = nil
+    var seenApprovalButtonSet: Set<String> = []
 
     for e in elems {
         guard let role = axString(e, kAXRoleAttribute) else { continue }
         let id = axString(e, kAXIdentifierAttribute) ?? ""
         let desc = axString(e, kAXDescriptionAttribute) ?? ""
         let help = axString(e, kAXHelpAttribute) ?? ""
-        let title = axString(e, kAXTitleAttribute) ?? ""
 
         if role == "AXWebArea" && desc == "Antigravity" {
             res.isAntigravityMode = true
@@ -932,7 +1321,12 @@ func inspect() -> InspectResult {
             if id == "stop_button" || desc == "停止回答" || desc.localizedCaseInsensitiveContains("Stop") {
                 res.hasStopButton = true
             }
-            if id == "copy-button" { res.copyButtonCount += 1 }
+            if id == "copy-button" {
+                res.copyButtonCount += 1
+                // Reset trailing waiting banner & prior message-stream approval controls (preserving AXSheet controls)
+                sawTrailingWaitingBanner = nil
+                matchedControls.removeAll { !$0.inSheet }
+            }
             if id == "chat-input-mode-assign" && axBool(e, kAXSelectedAttribute) {
                 res.isTaskMode = true
             }
@@ -956,9 +1350,16 @@ func inspect() -> InspectResult {
                 res.planStatus = desc.isEmpty ? "active" : desc
             }
 
-            let label = !title.isEmpty ? title : (!desc.isEmpty && desc != "按钮" ? desc : help)
-            if !label.isEmpty && approvalKeywords.contains(where: { label == $0 || label.hasPrefix($0 + " ") }) {
-                res.approvalButtons.append(label)
+            let cls = classifyApprovalControl(e)
+            if let pw = cls.progressWaiting { sawProgressWaitingButton = pw }
+            if let ctrl = cls.control, !matchedControls.contains(where: { CFEqual($0.elem, ctrl.elem) }) {
+                matchedControls.append(ctrl)
+            }
+        } else if role == (kAXMenuButtonRole as String) || role == (kAXPopUpButtonRole as String) {
+            let cls = classifyApprovalControl(e)
+            if let pw = cls.progressWaiting { sawProgressWaitingButton = pw }
+            if let ctrl = cls.control, !matchedControls.contains(where: { CFEqual($0.elem, ctrl.elem) }) {
+                matchedControls.append(ctrl)
             }
         } else if role == kAXStaticTextRole as String {
             let val = (axString(e, kAXValueAttribute) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -966,15 +1367,58 @@ func inspect() -> InspectResult {
                 res.failedTurnErrorCount += 1
                 res.failedTurnError = val
             }
+            if !val.isEmpty && !val.contains(" · ") {
+                let normVal = normalizeApprovalLabel(val)
+                if kProgressWaitingLabels.contains(normVal)
+                    || normVal.hasPrefix("gemini 需要你协助完成此步骤")
+                    || normVal.hasPrefix("gemini 需要你在")
+                    || normVal.hasPrefix("gemini needs your help with this step")
+                    || normVal.hasPrefix("macos 权限对话框需要你处理")
+                    || normVal.hasPrefix("macos permission dialog")
+                    || normVal.hasPrefix("a macos permission dialog")
+                    || normVal.hasPrefix("permission dialog needs your attention") {
+                    sawTrailingWaitingBanner = val
+                }
+            }
             if val.count >= 20 && val.lowercased() != "info" {
                 responseTexts.append(val)
             }
         }
     }
 
-    let hasPositive = res.approvalButtons.contains { ["允许", "批准", "同意", "确认执行", "Allow", "Approve", "Confirm", "Continue"].contains($0) }
-    let hasNegative = res.approvalButtons.contains { ["拒绝", "Deny", "取消", "Cancel", "不允许", "Don't Allow"].contains($0) }
-    res.needsApproval = hasPositive && hasNegative
+    let filtered = filterValidApprovalControls(matchedControls)
+    let validControls = filtered.controls
+    for ctrl in validControls {
+        if seenApprovalButtonSet.insert(ctrl.label).inserted {
+            res.approvalButtons.append(ctrl.label)
+        }
+    }
+    let hasButtonPair = !validControls.isEmpty
+
+    var reasons: [String] = []
+    if res.activeConversationStatus == "needs-attention" {
+        reasons.append("sidebar: needs-attention")
+    }
+    if hasButtonPair {
+        reasons.append("buttons: \(res.approvalButtons.joined(separator: "/"))")
+    }
+    if isNeedsAttentionStatusText(res.planStatus) {
+        reasons.append("plan: \(res.planStatus ?? "")")
+    }
+    if let prog = sawProgressWaitingButton {
+        reasons.append("progress: \(prog)")
+    }
+    if let banner = sawTrailingWaitingBanner {
+        reasons.append("waiting: \(banner)")
+    }
+
+    res.needsApproval = !reasons.isEmpty
+    if !reasons.isEmpty {
+        res.approvalReason = reasons.joined(separator: "; ")
+    }
+    if hasButtonPair {
+        res.approvalPrompt = filtered.prompt
+    }
 
     if let last = responseTexts.last {
         res.latestResponsePreview = String(last.prefix(240))
@@ -983,6 +1427,355 @@ func inspect() -> InspectResult {
     res.uploadingFiles = readUploadingAttachments(win)
 
     return res
+}
+
+func approvalPreferences(for decision: String) -> [String] {
+    let mode = decision.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    switch mode {
+    case "allow-chat", "chat", "conversation", "session":
+        return [
+            "在此对话中允许", "allow for this chat", "allow in this chat",
+            "allow in this conversation", "allow for this conversation",
+            "允许", "allow", "允许一次", "仅允许一次", "allow once", "批准", "approve", "继续", "continue", "确认执行", "确认", "confirm"
+        ]
+    case "allow-once", "once":
+        return [
+            "允许一次", "仅允许一次", "allow once",
+            "允许", "allow", "在此对话中允许", "allow for this chat", "继续", "continue", "批准", "approve", "确认执行", "确认", "confirm"
+        ]
+    case "allow-always", "always":
+        return [
+            "始终允许", "always allow",
+            "在此对话中允许", "allow for this chat", "允许", "allow"
+        ]
+    case "deny", "reject", "no":
+        return [
+            "拒绝", "不允许", "deny", "don't allow", "do not allow", "decline", "取消", "cancel", "暂不", "not now", "不用了", "no thanks"
+        ]
+    case "cancel":
+        return [
+            "取消", "cancel", "暂不", "not now", "不允许", "don't allow", "拒绝", "deny"
+        ]
+    default: // "allow" / "approve" / "yes" — intentionally avoids "always allow" unless explicitly requested
+        return [
+            "允许", "allow",
+            "在此对话中允许", "allow for this chat", "allow in this chat", "allow in this conversation", "allow for this conversation",
+            "允许一次", "仅允许一次", "allow once",
+            "批准", "approve", "确认执行", "确认", "confirm", "继续", "continue", "同意", "允许此操作", "allow this action"
+        ]
+    }
+}
+
+func selectMenuItemIndex(titles: [String], decision: String, customLabel: String?) -> Int? {
+    let normTitles = titles.map(normalizeApprovalLabel)
+    if let raw = customLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+        let target = normalizeApprovalLabel(raw)
+        return normTitles.firstIndex(where: { $0 == target })
+    }
+    let preferences = approvalPreferences(for: decision)
+    for pref in preferences {
+        if let idx = normTitles.firstIndex(where: { $0 == pref }) {
+            return idx
+        }
+    }
+    return nil
+}
+
+func selectApprovalControl(
+    _ controls: [ApprovalControl],
+    decision: String,
+    customLabel: String?
+) -> ApprovalControl? {
+    if let raw = customLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+        let target = normalizeApprovalLabel(raw)
+        if let exact = controls.first(where: { $0.normLabel == target }) {
+            return exact
+        }
+        if let partial = controls.first(where: { $0.normLabel.contains(target) || $0.label.localizedCaseInsensitiveContains(raw) }) {
+            return partial
+        }
+        return nil
+    }
+
+    let mode = decision.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let allowsAlways = (mode == "allow-always" || mode == "always")
+    let candidates = allowsAlways ? controls : controls.filter { $0.kind != "always-allow" }
+    let preferences = approvalPreferences(for: mode)
+
+    for pref in preferences {
+        if let hit = candidates.first(where: { $0.normLabel == pref }) {
+            return hit
+        }
+    }
+    // Fallback by kind (still never picking "always-allow" unless explicitly requested)
+    if mode == "deny" || mode == "reject" || mode == "no" || mode == "cancel" {
+        return candidates.first(where: { $0.kind == "deny" })
+    }
+    if allowsAlways {
+        return candidates.first(where: { $0.kind == "always-allow" }) ?? candidates.first(where: { $0.kind != "deny" })
+    }
+    return candidates.first(where: { $0.kind != "deny" && $0.kind != "always-allow" })
+}
+
+func approveCommand(
+    decision: String,
+    customLabel: String?,
+    conversationId: String?,
+    restoreFocus: Bool
+) -> ApproveResult {
+    let prevApp = NSWorkspace.shared.frontmostApplication
+    let prevAppName = prevApp?.localizedName
+
+    guard let app = findGeminiApp() else {
+        return ApproveResult(
+            ok: false, conversationId: conversationId, decision: decision,
+            matchedButton: nil, availableButtons: [], approvalPrompt: nil,
+            cleared: false, stillNeedsApproval: false, activatedApp: false, restoredFocusTo: nil,
+            error: "Gemini.app is not running"
+        )
+    }
+
+    var didSwitchConversation = false
+    if let cid = conversationId, !cid.isEmpty {
+        let sw = switchConversationCommand(rawId: cid)
+        if !sw.ok {
+            return ApproveResult(
+                ok: false, conversationId: normalizeConversationId(cid), decision: decision,
+                matchedButton: nil, availableButtons: [], approvalPrompt: nil,
+                cleared: false, stillNeedsApproval: false, activatedApp: false, restoredFocusTo: nil,
+                error: sw.error ?? "Failed to switch to conversation \(cid)"
+            )
+        }
+        didSwitchConversation = true
+    }
+
+    let appElem = AXUIElementCreateApplication(app.processIdentifier)
+    guard let win = findMainWindow(appElem) else {
+        return ApproveResult(
+            ok: false, conversationId: conversationId, decision: decision,
+            matchedButton: nil, availableButtons: [], approvalPrompt: nil,
+            cleared: false, stillNeedsApproval: false, activatedApp: false, restoredFocusTo: nil,
+            error: "No open Gemini window"
+        )
+    }
+
+    func scanControls() -> (controls: [ApprovalControl], prompt: String?, activeConvId: String?) {
+        let elems = collectInspectableElements(appElem, mainWin: win)
+        var ctrls: [ApprovalControl] = []
+        for e in elems {
+            let role = axString(e, kAXRoleAttribute) ?? ""
+            let id = axString(e, kAXIdentifierAttribute) ?? ""
+            if role == (kAXButtonRole as String) && id == "copy-button" {
+                ctrls.removeAll { !$0.inSheet }
+                continue
+            }
+            if let c = classifyApprovalControl(e).control,
+               !ctrls.contains(where: { CFEqual($0.elem, c.elem) }) {
+                ctrls.append(c)
+            }
+        }
+        let filtered = filterValidApprovalControls(ctrls)
+        let activeId = collectSidebarConversations(win, maxCount: 30).first(where: { $0.info.selected })?.info.id
+        return (filtered.controls, filtered.prompt, activeId)
+    }
+
+    var initial = scanControls()
+    if didSwitchConversation && initial.controls.isEmpty {
+        for _ in 0..<8 {
+            usleep(100_000)
+            initial = scanControls()
+            if !initial.controls.isEmpty { break }
+        }
+    }
+    let availLabels = Array(NSOrderedSet(array: initial.controls.map { $0.label })) as? [String] ?? initial.controls.map { $0.label }
+    let resolvedConvId = initial.activeConvId ?? conversationId
+
+    guard let target = selectApprovalControl(initial.controls, decision: decision, customLabel: customLabel) else {
+        let msg = initial.controls.isEmpty
+            ? "No pending approval buttons found in active Gemini conversation"
+            : "No approval button matched decision='\(decision)'\(customLabel != nil ? " label='\(customLabel!)'" : "") (available: \(availLabels.joined(separator: ", ")))"
+        return ApproveResult(
+            ok: false, conversationId: resolvedConvId, decision: decision,
+            matchedButton: nil, availableButtons: availLabels, approvalPrompt: initial.prompt,
+            cleared: false, stillNeedsApproval: !initial.controls.isEmpty, activatedApp: false, restoredFocusTo: nil,
+            error: msg
+        )
+    }
+
+    func pressControl(_ ctrl: ApprovalControl) {
+        _ = AXUIElementPerformAction(ctrl.elem, kAXPressAction as CFString)
+        // If pressing an AXMenuButton opened a menu, press exact decision-matched menu item
+        if ctrl.role == (kAXMenuButtonRole as String) || ctrl.role == (kAXPopUpButtonRole as String) {
+            usleep(150_000)
+            let rawItems = collectElements(ctrl.elem, maxDepth: 6) + collectInspectableElements(appElem, mainWin: win)
+            var menuItems: [AXUIElement] = []
+            for item in rawItems {
+                guard axString(item, kAXRoleAttribute) == (kAXMenuItemRole as String) else { continue }
+                if isElementExplicitlyDisabled(item) { continue }
+                if !menuItems.contains(where: { CFEqual($0, item) }) {
+                    menuItems.append(item)
+                }
+            }
+            if !menuItems.isEmpty {
+                let titles = menuItems.map { axString($0, kAXTitleAttribute) ?? "" }
+                if let idx = selectMenuItemIndex(titles: titles, decision: decision, customLabel: customLabel) {
+                    _ = AXUIElementPerformAction(menuItems[idx], kAXPressAction as CFString)
+                } else {
+                    // Dismiss unmatched menu with Esc so it does not block subsequent UI
+                    sendKey(keyCode: 53)
+                }
+            }
+        }
+    }
+
+    func waitForClear(targetElem: AXUIElement, ticks: Int) -> (cleared: Bool, stillNeeds: Bool) {
+        for _ in 0..<ticks {
+            usleep(150_000)
+            if isElementInvalidated(targetElem) {
+                let after = inspect()
+                return (true, after.needsApproval)
+            }
+            let after = inspect()
+            let sameButtonsStillThere = after.approvalButtons == availLabels && after.approvalPrompt == initial.prompt
+            if !after.needsApproval || !sameButtonsStillThere {
+                return (true, after.needsApproval)
+            }
+        }
+        if isElementInvalidated(targetElem) {
+            let finalCheck = inspect()
+            return (true, finalCheck.needsApproval)
+        }
+        let finalCheck = inspect()
+        return (!finalCheck.needsApproval, finalCheck.needsApproval)
+    }
+
+    // Attempt 1: background AXPress without stealing focus
+    var activatedApp = false
+    var restored: String? = nil
+    pressControl(target)
+    var check = waitForClear(targetElem: target.elem, ticks: 6)
+
+    // Attempt 2: if SwiftUI ignored background AXPress, briefly activate Gemini, re-scan, press, and restore focus
+    if !check.cleared {
+        activatedApp = true
+        app.activate(options: [.activateAllWindows])
+        _ = AXUIElementPerformAction(win, kAXRaiseAction as CFString)
+        usleep(250_000)
+        let retryScan = scanControls()
+        if let retryTarget = selectApprovalControl(retryScan.controls, decision: decision, customLabel: customLabel) {
+            pressControl(retryTarget)
+            check = waitForClear(targetElem: retryTarget.elem, ticks: 10)
+        } else {
+            let after = inspect()
+            check = (!after.needsApproval, after.needsApproval)
+        }
+        if restoreFocus, let prev = prevApp, prev.processIdentifier != app.processIdentifier {
+            prev.activate(options: [])
+            restored = prevAppName
+        }
+    }
+
+    return ApproveResult(
+        ok: check.cleared,
+        conversationId: resolvedConvId,
+        decision: decision,
+        matchedButton: target.label,
+        availableButtons: availLabels,
+        approvalPrompt: initial.prompt,
+        cleared: check.cleared,
+        stillNeedsApproval: check.stillNeeds,
+        activatedApp: activatedApp,
+        restoredFocusTo: restored,
+        error: check.cleared ? nil : "Pressed '\(target.label)' but approval card did not clear"
+    )
+}
+
+func runSelfTests() -> [String: Any] {
+    var passed = 0
+    var failures: [String] = []
+
+    func expect(_ condition: Bool, _ name: String) {
+        if condition {
+            passed += 1
+        } else {
+            failures.append(name)
+        }
+    }
+
+    // 1. classifySidebarDescription
+    let s1 = classifySidebarDescription("“Fix bug”，需要注意，已固定")
+    expect(s1.title == "Fix bug" && s1.status == "needs-attention", "sidebar: zh needs-attention + pinned")
+    let s2 = classifySidebarDescription("\"Deploy\", Needs attention, Unread")
+    expect(s2.title == "Deploy" && s2.status == "needs-attention", "sidebar: en needs-attention + unread")
+    let s3 = classifySidebarDescription("Task A，进行中")
+    expect(s3.title == "Task A" && s3.status == "working", "sidebar: zh working")
+    let s4 = classifySidebarDescription("Task B, Ready")
+    expect(s4.title == "Task B" && s4.status == "ready", "sidebar: en ready")
+    let s5 = classifySidebarDescription("Plain chat")
+    expect(s5.title == "Plain chat" && s5.status == "idle", "sidebar: idle fallback")
+
+    // 2. normalizeApprovalLabel (quotes, whitespace, shortcut suffixes)
+    expect(normalizeApprovalLabel("Don\u{2019}t allow (Esc)") == "don't allow", "norm: curly quote + (Esc)")
+    expect(normalizeApprovalLabel("允许（Return）") == "允许", "norm: fullwidth Return")
+    expect(normalizeApprovalLabel("允许（⏎）") == "允许", "norm: fullwidth return symbol")
+    expect(normalizeApprovalLabel("Allow (Enter)") == "allow", "norm: (Enter)")
+    expect(normalizeApprovalLabel("允许（Enter）") == "允许", "norm: fullwidth Enter")
+    expect(normalizeApprovalLabel("Allow (↩)") == "allow", "norm: (↩)")
+    expect(normalizeApprovalLabel("允许（↩）") == "允许", "norm: fullwidth ↩")
+    expect(normalizeApprovalLabel("Confirm, Return") == "confirm", "norm: comma Return")
+    expect(normalizeApprovalLabel("确认，Return") == "确认", "norm: zh comma Return")
+    expect(normalizeApprovalLabel("Allow\r\n  for   this\nchat") == "allow for this chat", "norm: crlf + multi-space")
+
+    // 3. Destructive dialog interception
+    expect(isDestructiveDialogText("确定要删除对话吗？"), "destructive: 删除对话")
+    expect(isDestructiveDialogText("删除此聊天记录"), "destructive: 删除此")
+    expect(isDestructiveDialogText("Delete this chat? This cannot be undone."), "destructive: Delete this chat")
+    expect(isDestructiveDialogText("Delete chat"), "destructive: Delete chat")
+    expect(isDestructiveDialogText("确定要退出登录吗？"), "destructive: 退出登录")
+    expect(isDestructiveDialogText("Sign out of Gemini?"), "destructive: Sign out")
+    expect(isDestructiveDialogText("Log out"), "destructive: Log out")
+    expect(isDestructiveDialogText("清空所有历史记录"), "destructive: 清空")
+    expect(isDestructiveDialogText("Clear all data"), "destructive: Clear all")
+    expect(isDestructiveDialogText("Reset workspace settings?"), "destructive: Reset")
+    expect(!isDestructiveDialogText("运行命令 | npm test"), "non-destructive: npm test")
+    expect(!isDestructiveDialogText("Allow Gemini to run preset script"), "non-destructive: preset not reset")
+
+    // 4. always-allow isolation & English normHelp
+    let cAlwaysZh = classifyApprovalLabelAndHelp(rawLabel: "始终允许", help: "")
+    expect(cAlwaysZh?.kind == "always-allow", "classify: 始终允许 -> always-allow")
+    let cAlwaysHelp = classifyApprovalLabelAndHelp(rawLabel: "Always allow Gemini to run bash", help: "Always allow Gemini to run bash")
+    expect(cAlwaysHelp?.kind == "always-allow", "classify: normHelp always allow -> always-allow")
+    let cHelpAllowEn = classifyApprovalLabelAndHelp(rawLabel: "", help: "Allow this action")
+    expect(cHelpAllowEn?.kind == "allow", "classify: en normHelp allow")
+    let cHelpDenyEn = classifyApprovalLabelAndHelp(rawLabel: "", help: "Don't allow this action")
+    expect(cHelpDenyEn?.kind == "deny", "classify: en normHelp deny")
+
+    let dummyElem = AXUIElementCreateSystemWide()
+    let onlyAlways = [
+        ApprovalControl(elem: dummyElem, role: kAXButtonRole as String, id: "", label: "始终允许", normLabel: "始终允许", help: "始终允许", kind: "always-allow"),
+        ApprovalControl(elem: dummyElem, role: kAXButtonRole as String, id: "", label: "Always allow Gemini", normLabel: "always allow gemini", help: "always allow gemini", kind: "always-allow"),
+        ApprovalControl(elem: dummyElem, role: kAXButtonRole as String, id: "", label: "拒绝", normLabel: "拒绝", help: "", kind: "deny")
+    ]
+    expect(selectApprovalControl(onlyAlways, decision: "allow-chat", customLabel: nil) == nil, "select: allow-chat never picks always-allow")
+    expect(selectApprovalControl(onlyAlways, decision: "allow", customLabel: nil) == nil, "select: allow never picks always-allow")
+    expect(selectApprovalControl(onlyAlways, decision: "allow-always", customLabel: nil)?.kind == "always-allow", "select: allow-always picks always-allow")
+
+    // 5. Menu item exact matching (prevent 不允许.contains(允许) and 始终允许)
+    let zhMenu = ["不允许", "始终允许", "在此对话中允许"]
+    expect(selectMenuItemIndex(titles: zhMenu, decision: "allow-chat", customLabel: nil) == 2, "menu: allow-chat picks 在此对话中允许 over 不允许/始终允许")
+    let zhMenuDenyAndAlways = ["不允许", "始终允许"]
+    expect(selectMenuItemIndex(titles: zhMenuDenyAndAlways, decision: "allow-chat", customLabel: nil) == nil, "menu: allow-chat rejects 不允许 & 始终允许")
+    let enMenu = ["Don't allow", "Always allow", "Allow for this chat"]
+    expect(selectMenuItemIndex(titles: enMenu, decision: "allow-chat", customLabel: nil) == 2, "menu: en allow-chat picks Allow for this chat")
+    let enMenuDenyOnly = ["Don't allow", "Always allow"]
+    expect(selectMenuItemIndex(titles: enMenuDenyOnly, decision: "allow", customLabel: nil) == nil, "menu: en allow rejects Don't allow & Always allow")
+
+    return [
+        "ok": failures.isEmpty,
+        "passed": passed,
+        "failed": failures.count,
+        "failures": failures
+    ]
 }
 
 func findMainWindow(_ appElem: AXUIElement) -> AXUIElement? {
@@ -2234,12 +3027,40 @@ case "composer-tree":
     let data = try! JSONSerialization.data(withJSONObject: res, options: [.prettyPrinted])
     print(String(data: data, encoding: .utf8)!)
     if (res["ok"] as? Bool) != true { exit(1) }
+case "approve":
+    var decision = "allow"
+    if let idx = args.firstIndex(of: "--decision"), idx + 1 < args.count {
+        decision = args[idx + 1]
+    }
+    var customLabel: String? = nil
+    if let idx = args.firstIndex(of: "--label"), idx + 1 < args.count {
+        customLabel = args[idx + 1]
+    }
+    var convId: String? = nil
+    if let idx = args.firstIndex(of: "--conversation"), idx + 1 < args.count {
+        convId = args[idx + 1]
+    }
+    let restoreFocus = !args.contains("--no-restore-focus")
+    let res = approveCommand(
+        decision: decision,
+        customLabel: customLabel,
+        conversationId: convId,
+        restoreFocus: restoreFocus
+    )
+    let data = try! encoder.encode(res)
+    print(String(data: data, encoding: .utf8)!)
+    if !res.ok { exit(1) }
 case "press-copy":
     let res = pressLastCopyButton()
     let data = try! JSONSerialization.data(withJSONObject: res, options: [.prettyPrinted])
     print(String(data: data, encoding: .utf8)!)
     if (res["ok"] as? Bool) != true { exit(1) }
+case "selftest":
+    let res = runSelfTests()
+    let data = try! JSONSerialization.data(withJSONObject: res, options: [.prettyPrinted])
+    print(String(data: data, encoding: .utf8)!)
+    if (res["ok"] as? Bool) != true { exit(1) }
 default:
-    fputs("Usage: gemini-ax <inspect|conversations|switch|set-model|send|save-images|press-copy>\n", stderr)
+    fputs("Usage: gemini-ax <inspect|conversations|switch|set-model|send|approve|save-images|press-copy|selftest>\n", stderr)
     exit(2)
 }

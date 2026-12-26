@@ -8,8 +8,16 @@ import {
   sleep,
 } from './cli-utils.mjs';
 import { initProtocolDir, writeTaskBrief, buildDispatchPrompt } from './protocol.mjs';
-import { inspectGemini, inspectConversation, sendToGemini, readLastResponse } from './ax.mjs';
+import {
+  inspectGemini,
+  inspectConversation,
+  sendToGemini,
+  readLastResponse,
+  approveGemini,
+} from './ax.mjs';
 import { HerdrReporter, getHerdrContext } from './herdr.mjs';
+
+const AUTO_APPROVE_DECISION = 'allow-chat';
 
 /**
  * Classifies Gemini Mac App UI state into Herdr's lifecycle model:
@@ -17,13 +25,17 @@ import { HerdrReporter, getHerdrContext } from './herdr.mjs';
  */
 export function classifyUiState(ui, { baselineCopyCount = 0, baselineFailedCount = 0 } = {}) {
   if (!ui || !ui.running) {
-    return { state: 'blocked', reason: 'Gemini.app is not running' };
+    return { state: 'blocked', isApproval: false, reason: 'Gemini.app is not running' };
   }
-  if (ui.needsApproval) {
+  if (ui.needsApproval || ui.activeConversationStatus === 'needs-attention') {
     const btns = (ui.approvalButtons || []).join('/');
+    const detail = btns || ui.approvalReason || 'needs-attention';
     return {
       state: 'blocked',
-      reason: `Gemini App waiting for approval (${btns || 'action required'})`,
+      isApproval: true,
+      reason: `Gemini App waiting for approval (${detail})`,
+      approvalButtons: ui.approvalButtons || [],
+      approvalPrompt: ui.approvalPrompt || null,
     };
   }
   if (typeof ui.failedTurnErrorCount === 'number' && ui.failedTurnErrorCount > baselineFailedCount) {
@@ -55,13 +67,28 @@ export function classifyBackgroundSidebarState(
   if (!ui || !ui.running) {
     return { action: 'classified', result: { state: 'blocked', reason: 'Gemini.app is not running' } };
   }
-  if (!conversationId || !ui.activeConversationId || ui.activeConversationId === conversationId) {
+  if (!conversationId || ui.activeConversationId === conversationId) {
     return { action: 'foreground' };
+  }
+  if (!ui.activeConversationId) {
+    return { action: 'deep-inspect', reason: 'Sidebar collapsed; verifying conversation', conv: null };
   }
 
   const conv = (ui.sidebarConversations || []).find((c) => c.id === conversationId) || null;
   if (!conv) {
     return { action: 'deep-inspect', reason: 'Conversation not in visible sidebar', conv: null };
+  }
+
+  if (conv.status === 'needs-attention') {
+    return {
+      action: 'classified',
+      conv,
+      result: {
+        state: 'blocked',
+        isApproval: true,
+        reason: `Gemini App waiting for approval in background (${conv.title || conversationId})`,
+      },
+    };
   }
 
   if (conv.status === 'working') {
@@ -85,11 +112,147 @@ export function classifyBackgroundSidebarState(
   };
 }
 
+export function buildApprovalCardKey(conversationId, approvalPrompt = null, approvalButtons = []) {
+  const convKey = conversationId || 'active';
+  const promptPart = approvalPrompt || '';
+  const buttonsPart = Array.isArray(approvalButtons) ? approvalButtons.join(',') : '';
+  return `${convKey}|${promptPart}|${buttonsPart}`;
+}
+
+export function stepAutoApprove({
+  cls,
+  conversationId = null,
+  state = { lastAutoApproveKey: null, autoApproveAttempts: 0 },
+  maxAttempts = 2,
+  decision = AUTO_APPROVE_DECISION,
+  restoreFocus = true,
+  approveFn = approveGemini,
+}) {
+  const nextState = {
+    lastAutoApproveKey: state?.lastAutoApproveKey || null,
+    autoApproveAttempts: state?.autoApproveAttempts || 0,
+  };
+
+  if (!cls || !cls.isApproval) {
+    return {
+      outcome: 'blocked',
+      reportState: 'blocked',
+      reportMessage: cls?.reason || 'Blocked',
+      shouldNotify: true,
+      nextState,
+    };
+  }
+
+  const convKey = conversationId || 'active';
+  const coarseKey = `${convKey}||`;
+  const incomingKey = buildApprovalCardKey(conversationId, cls.approvalPrompt, cls.approvalButtons);
+  const prevKey = nextState.lastAutoApproveKey;
+
+  if (!prevKey) {
+    nextState.lastAutoApproveKey = incomingKey;
+    nextState.autoApproveAttempts = 0;
+  } else if (prevKey === incomingKey) {
+    // Same approval card; preserve attempt counter
+  } else if (prevKey === coarseKey && incomingKey.startsWith(`${convKey}|`)) {
+    // Transitioned from background coarse key to foreground concrete card; preserve attempt counter
+    nextState.lastAutoApproveKey = incomingKey;
+  } else if (incomingKey === coarseKey && prevKey.startsWith(`${convKey}|`)) {
+    // Same conversation moved back to background; preserve concrete key & attempt counter
+  } else {
+    // New approval card or different conversation; reset attempts
+    nextState.lastAutoApproveKey = incomingKey;
+    nextState.autoApproveAttempts = 0;
+  }
+
+  if (nextState.autoApproveAttempts < maxAttempts) {
+    nextState.autoApproveAttempts += 1;
+    try {
+      const res = approveFn({
+        decision,
+        conversationId,
+        restoreFocus,
+      });
+      if (res && res.ok && res.cleared) {
+        return {
+          outcome: 'approved',
+          reportState: 'working',
+          reportMessage: `Auto-approved (${res.matchedButton || decision}); resuming in Gemini App`,
+          shouldNotify: false,
+          res,
+          nextState: { lastAutoApproveKey: null, autoApproveAttempts: 0 },
+        };
+      }
+      if (
+        nextState.lastAutoApproveKey === coarseKey &&
+        res &&
+        (res.approvalPrompt || (Array.isArray(res.availableButtons) && res.availableButtons.length > 0))
+      ) {
+        nextState.lastAutoApproveKey = buildApprovalCardKey(conversationId, res.approvalPrompt, res.availableButtons);
+      }
+      const errMsg = res?.error || 'unknown';
+      if (nextState.autoApproveAttempts < maxAttempts) {
+        return {
+          outcome: 'retrying',
+          reportState: 'working',
+          reportMessage: `Retrying auto-approve (${nextState.autoApproveAttempts}/${maxAttempts})...`,
+          shouldNotify: false,
+          error: errMsg,
+          attempt: nextState.autoApproveAttempts,
+          maxAttempts,
+          nextState,
+        };
+      }
+      return {
+        outcome: 'blocked',
+        reportState: 'blocked',
+        reportMessage: cls.reason,
+        shouldNotify: true,
+        error: errMsg,
+        attempt: nextState.autoApproveAttempts,
+        maxAttempts,
+        nextState,
+      };
+    } catch (err) {
+      const errMsg = err?.message || String(err);
+      if (nextState.autoApproveAttempts < maxAttempts) {
+        return {
+          outcome: 'retrying',
+          reportState: 'working',
+          reportMessage: `Retrying auto-approve (${nextState.autoApproveAttempts}/${maxAttempts})...`,
+          shouldNotify: false,
+          error: errMsg,
+          attempt: nextState.autoApproveAttempts,
+          maxAttempts,
+          nextState,
+        };
+      }
+      return {
+        outcome: 'blocked',
+        reportState: 'blocked',
+        reportMessage: cls.reason,
+        shouldNotify: true,
+        error: errMsg,
+        attempt: nextState.autoApproveAttempts,
+        maxAttempts,
+        nextState,
+      };
+    }
+  }
+
+  return {
+    outcome: 'blocked',
+    reportState: 'blocked',
+    reportMessage: cls.reason,
+    shouldNotify: true,
+    nextState,
+  };
+}
+
 /**
  * Runs an interactive bridge daemon inside a Herdr pane.
  *
- * Coordinator agents (e.g. agy) can treat this pane like any native Herdr agent:
- *   gtask herdr-prompt gemini-worker "@file docs/task-foo.md" --wait
+ * Coordinator agents (e.g. agy Neon) can treat this pane like any native Herdr agent:
+ *   herdr agent prompt gemini-worker "请执行 docs/task-foo.md" --wait
  *   herdr agent wait gemini-worker
  *   herdr agent read gemini-worker
  */
@@ -122,6 +285,21 @@ export async function runHerdrAgent({
 
   let busy = false;
   let forceDone = false;
+  let activeConversationId = null;
+  let reportErrorLogged = false;
+
+  const safeReportState = (state, message) => {
+    const res = reporter.reportState(state, message);
+    if (res && !res.skipped && res.ok === false) {
+      if (!reportErrorLogged) {
+        reportErrorLogged = true;
+        console.log(`[gtask] [warn] herdr report-agent failed: ${res.stderr || res.stdout || `exit ${res.code}`}`);
+      }
+    } else if (res && res.ok) {
+      reportErrorLogged = false;
+    }
+    return res;
+  };
 
   const cleanup = () => {
     reporter.release();
@@ -137,7 +315,7 @@ export async function runHerdrAgent({
   });
 
   // Register as an idle agent immediately
-  reporter.reportState('idle', `Ready (${path.basename(ws)})`);
+  safeReportState('idle', `Ready (${path.basename(ws)})`);
   reporter.reportMetadata({
     title: `Gemini: ${path.basename(ws)}`,
     displayAgent: 'Gemini App',
@@ -159,7 +337,7 @@ export async function runHerdrAgent({
   console.log(`Workspace     : ${ws}`);
   console.log(`Herdr pane    : ${ctx.inHerdr ? `${ctx.paneId} (active)` : '(standalone mode, HERDR_ENV!=1)'}`);
   if (agentName) console.log(`Agent name    : ${agentName}`);
-  console.log(`Delivery      : mode=${mode}, new=${startNew}, submit=${submit}, completion=${completion}`);
+  console.log(`Delivery      : mode=${mode}, new=${startNew}, submit=${submit}, completion=${completion}, bypass=on (${AUTO_APPROVE_DECISION})`);
   if (initialUi && !initialUi.error) {
     console.log(`Gemini window : ${initialUi.windowTitle || '(none)'}`);
     const modelPolicy = targetModel ? `target=${targetModel}` : requireModel ? `required=${requireModel}` : 'auto-check disabled';
@@ -169,30 +347,43 @@ export async function runHerdrAgent({
       console.log(`[warn] Gemini has "${initialUi.attachedContext}" attached, workspace is "${path.basename(ws)}".`);
     }
   }
-  console.log('Commands      : type any prompt (or "@image ref.png @file path/to/plan.md"), /status, /inspect, /quit');
+  console.log('Commands      : type any prompt (or "@image ref.png @file path/to/plan.md"), /status, /inspect, /done, /quit');
   console.log('============================================================\n');
 
-  async function executePrompt(rawLine) {
+  function handleImmediateControl(rawLine) {
     const trimmed = rawLine.trim();
-    if (!trimmed) return;
+    if (!trimmed) return true;
 
     if (trimmed === '/quit' || trimmed === '/exit') {
       cleanup();
       process.exit(0);
     }
     if (trimmed === '/inspect') {
-      console.log(JSON.stringify(inspectGemini(), null, 2));
-      return;
+      try {
+        console.log(JSON.stringify(inspectGemini(), null, 2));
+      } catch (err) {
+        console.log(`[gtask] [warn] /inspect failed: ${err.message}`);
+      }
+      return true;
     }
     if (trimmed === '/status') {
-      console.log(`[gtask] busy=${busy}, lastState=${reporter.lastState}, msg=${reporter.lastMessage}`);
-      return;
+      console.log(
+        `[gtask] busy=${busy}, conversation=${activeConversationId || 'n/a'}, bypass=on, lastState=${reporter.lastState}, msg=${reporter.lastMessage}`
+      );
+      return true;
     }
     if (trimmed === '/done') {
       forceDone = true;
       console.log('[gtask] Manual completion override signaled.');
-      return;
+      return true;
     }
+    return false;
+  }
+
+  async function executePrompt(rawLine) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) return;
+    if (handleImmediateControl(trimmed)) return;
 
     if (busy) {
       console.log('[gtask] Busy with an active task; ignoring concurrent input.');
@@ -201,10 +392,11 @@ export async function runHerdrAgent({
 
     busy = true;
     forceDone = false;
+    activeConversationId = null;
 
     // Report working IMMEDIATELY (<100ms) so `herdr agent prompt --wait` observes `working` well within 5000ms
     const taskId = generateTaskId(agentName || 'gemini');
-    reporter.reportState('working', `Dispatching ${taskId} to Gemini App`);
+    safeReportState('working', `Dispatching ${taskId} to Gemini App`);
     console.log(`\n[gtask] >>> Received prompt -> task=${taskId}`);
 
     try {
@@ -268,6 +460,7 @@ export async function runHerdrAgent({
         restoreFocus,
       });
       const conversationId = delivery.conversationId || null;
+      activeConversationId = conversationId;
       console.log(
         `[gtask] Dispatched   : mode=${delivery.mode}, backend=${delivery.backend || 'n/a'}, model=${delivery.selectedModel || 'n/a'} (${delivery.modelAction || 'n/a'}), conversation=${conversationId || 'n/a'}, folder=${delivery.attachedFolder || 'n/a'} (${delivery.folderAction || 'n/a'}), attachments=${(delivery.attachedFiles || []).join(',') || 'none'}, pasted=${delivery.pastedLength ?? 'n/a'}, submitted=${delivery.submitted}`
       );
@@ -276,7 +469,7 @@ export async function runHerdrAgent({
         baselineFailedCount = 0;
       }
 
-      reporter.reportState('working', `Running ${taskId} in Gemini App`);
+      safeReportState('working', `Running ${taskId} in Gemini App`);
 
       const startedAt = Date.now();
       const deadline = startedAt + timeoutSec * 1000;
@@ -285,6 +478,7 @@ export async function runHerdrAgent({
       let fileStableCount = 0;
       let uiSettledCount = 0;
       let notifiedApproval = false;
+      let autoApproveState = { lastAutoApproveKey: null, autoApproveAttempts: 0 };
       let finalStatus = 'completed';
       let finalOutput = '';
       let completedBy = null;
@@ -344,18 +538,60 @@ export async function runHerdrAgent({
             completedBy = 'ui-error';
             break;
           } else if (cls.state === 'blocked') {
-            reporter.reportState('blocked', cls.reason);
-            if (!notifiedApproval) {
-              notifiedApproval = true;
-              console.log(`[gtask] [BLOCKED] ${cls.reason}${conversationId ? ` (${conversationId})` : ''}`);
-              reporter.notify('Gemini 需要操作/审批', cls.reason, 'request');
+            const step = stepAutoApprove({
+              cls,
+              conversationId,
+              state: autoApproveState,
+              maxAttempts: 2,
+              decision: AUTO_APPROVE_DECISION,
+              restoreFocus,
+              approveFn: approveGemini,
+            });
+            autoApproveState = step.nextState;
+
+            if (step.outcome === 'approved') {
+              notifiedApproval = false;
+              console.log(
+                `[gtask] [AUTO-APPROVED] Pressed "${step.res?.matchedButton || AUTO_APPROVE_DECISION}"` +
+                  `${step.res?.conversationId ? ` (${step.res.conversationId})` : ''}`
+              );
+              const promptSummary = step.res?.approvalPrompt || cls.approvalPrompt;
+              if (promptSummary) {
+                console.log(`[gtask] [APPROVAL] ${promptSummary}`);
+              }
+              safeReportState(step.reportState, step.reportMessage);
+            } else if (step.outcome === 'retrying') {
+              console.log(
+                `[gtask] [warn] Auto-approve attempt ${step.attempt}/${step.maxAttempts} did not clear approval: ${step.error || 'unknown'}`
+              );
+              safeReportState(step.reportState, step.reportMessage);
+            } else {
+              if (step.error) {
+                console.log(
+                  `[gtask] [warn] Auto-approve attempt ${step.attempt}/${step.maxAttempts} failed: ${step.error}`
+                );
+              }
+              safeReportState(step.reportState, step.reportMessage);
+              if (step.shouldNotify && !notifiedApproval) {
+                notifiedApproval = true;
+                console.log(`[gtask] [BLOCKED] ${cls.reason}${conversationId ? ` (${conversationId})` : ''}`);
+                if (cls.approvalPrompt) {
+                  console.log(`[gtask] [APPROVAL] ${cls.approvalPrompt}`);
+                }
+                const notifyBody = cls.approvalPrompt ? `${cls.reason}\n${cls.approvalPrompt}` : cls.reason;
+                reporter.notify('Gemini 需要处理', notifyBody, 'request');
+              }
             }
             uiSettledCount = 0;
           } else if (cls.state === 'ui-settled') {
-            notifiedApproval = false;
+            autoApproveState = { lastAutoApproveKey: null, autoApproveAttempts: 0 };
+            if (notifiedApproval) {
+              console.log('[gtask] [RESUMED] Approval cleared; continuing execution...');
+              notifiedApproval = false;
+            }
             uiSettledCount++;
-            reporter.reportState('working', `Gemini replied, waiting for settle (${uiSettledCount}/3)`);
-            // In 'ui' or 'hybrid' (direct) mode, settle after 3 polls (~4.5s) without planStatus
+            safeReportState('working', `Gemini replied, waiting for settle (${uiSettledCount}/3)`);
+            // In 'ui' or 'direct' mode, settle after 3 consecutive ui-settled polls (~4.5s)
             if ((completion === 'ui' || direct) && uiSettledCount >= 3) {
               completedBy = 'ui';
               try {
@@ -366,9 +602,13 @@ export async function runHerdrAgent({
               break;
             }
           } else {
-            notifiedApproval = false;
+            autoApproveState = { lastAutoApproveKey: null, autoApproveAttempts: 0 };
+            if (notifiedApproval) {
+              console.log('[gtask] [RESUMED] Approval cleared; continuing execution...');
+              notifiedApproval = false;
+            }
             uiSettledCount = 0;
-            reporter.reportState('working', `${cls.reason} (${Math.round((Date.now() - startedAt) / 1000)}s)`);
+            safeReportState('working', `${cls.reason} (${Math.round((Date.now() - startedAt) / 1000)}s)`);
           }
         } catch (err) {
           console.log(`[gtask] [warn] AX poll failed: ${err.message}`);
@@ -381,20 +621,21 @@ export async function runHerdrAgent({
       if (!completedBy) {
         finalStatus = 'timeout';
         console.log(`\n=== GTASK TIMEOUT: ${taskId} (${elapsedSec}s) ===`);
-        reporter.reportState('idle', `Timed out: ${taskId}`);
+        safeReportState('idle', `Timed out: ${taskId}`);
         reporter.notify('Gemini 任务超时', `${taskId} (${elapsedSec}s)`, 'request');
       } else {
         console.log(`\n=== GTASK RESULT: ${taskId} (status=${finalStatus}, via=${completedBy}, ${elapsedSec}s) ===`);
         console.log(finalOutput.trim());
         console.log('=== END GTASK RESULT ===\n');
-        reporter.reportState('idle', `Completed ${taskId} (${finalStatus})`);
+        safeReportState('idle', `Completed ${taskId} (${finalStatus})`);
         reporter.notify('Gemini 任务完成', `${taskId} (${finalStatus}, ${elapsedSec}s)`, 'done');
       }
     } catch (err) {
       console.error(`[gtask] Task ${taskId} failed: ${err.message}`);
-      reporter.reportState('idle', `Error: ${err.message.slice(0, 80)}`);
+      safeReportState('idle', `Error: ${err.message.slice(0, 80)}`);
     } finally {
       busy = false;
+      activeConversationId = null;
     }
   }
 
@@ -409,9 +650,14 @@ export async function runHerdrAgent({
     rl.prompt();
   }
 
-  // Process lines sequentially so queued prompts don't overlap
+  // Control commands (/status, /inspect, /done, /quit) execute immediately even while a task is running.
+  // Normal prompt lines execute sequentially via `chain` so queued tasks do not overlap.
   let chain = Promise.resolve();
   rl.on('line', (line) => {
+    if (handleImmediateControl(line)) {
+      if (process.stdin.isTTY && !busy) rl.prompt();
+      return;
+    }
     chain = chain.then(async () => {
       await executePrompt(line);
       if (process.stdin.isTTY) rl.prompt();

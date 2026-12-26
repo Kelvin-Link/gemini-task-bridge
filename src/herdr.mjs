@@ -57,8 +57,6 @@ export class HerdrReporter {
     if (state === this.lastState && message === this.lastMessage) {
       return { skipped: true, unchanged: true, state, message };
     }
-    this.lastState = state;
-    this.lastMessage = message;
 
     const args = [
       'pane',
@@ -76,7 +74,12 @@ export class HerdrReporter {
       args.push('--message', message);
     }
     args.push(this.paneId);
-    return this.execFn(args);
+    const res = this.execFn(args);
+    if (res && res.ok !== false) {
+      this.lastState = state;
+      this.lastMessage = message;
+    }
+    return res;
   }
 
   reportMetadata({ title = null, displayAgent = this.displayAgent } = {}) {
@@ -128,7 +131,12 @@ export class HerdrReporter {
 
 export function extractGtaskResultBlock(text) {
   if (!text) return null;
-  const matches = [...text.matchAll(/=== GTASK RESULT:[^\n]*===([\s\S]*?)=== END GTASK RESULT ===/g)];
+  let scope = text;
+  const promptMatches = [...text.matchAll(/^\[gtask\] >>> Received prompt -> task=/gm)];
+  if (promptMatches.length > 0) {
+    scope = text.slice(promptMatches[promptMatches.length - 1].index);
+  }
+  const matches = [...scope.matchAll(/=== GTASK RESULT:[^\n]*===([\s\S]*?)=== END GTASK RESULT ===/g)];
   if (matches.length === 0) return null;
   const last = matches[matches.length - 1];
   return last[0].trim();
@@ -207,8 +215,8 @@ export function promptHerdrWorker({
 
   const readRes = execFn(['agent', 'read', target, '--source', 'recent-unwrapped', '--lines', String(readLines)]);
   const rawOutput = readRes.ok ? readRes.stdout : '';
-  const resultBlock = extractGtaskResultBlock(rawOutput);
   const finalStatus = finalAgent?.agent_status || 'unknown';
+  const resultBlock = finalStatus === 'blocked' ? null : extractGtaskResultBlock(rawOutput);
   const failedInBlock = Boolean(resultBlock && /\(status=(failed|timeout)/.test(resultBlock));
 
   return {

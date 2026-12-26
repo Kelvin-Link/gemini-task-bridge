@@ -157,6 +157,8 @@ export function inspectGemini() {
         frontmostApp,
         windowCount: wins.length,
         windowTitle: null,
+        activeConversationId: null,
+        activeConversationStatus: null,
         hasComposer: false,
         composerDescription: null,
         composerFocused: false,
@@ -172,6 +174,8 @@ export function inspectGemini() {
         planStatus: null,
         needsApproval: false,
         approvalButtons: [],
+        approvalReason: null,
+        approvalPrompt: null,
         failedTurnErrorCount: 0,
         failedTurnError: null,
         copyButtonCount: 0,
@@ -297,6 +301,22 @@ export function setGeminiModel(targetModel) {
     throw new Error('setGeminiModel requires the native Swift AX helper (run: gtask build-ax)');
   }
   return withUiLockSync(() => runSwiftAx(['set-model', String(targetModel)]));
+}
+
+export function approveGemini({
+  decision = 'allow',
+  label = null,
+  conversationId = null,
+  restoreFocus = true,
+} = {}) {
+  if (!hasSwiftAx()) {
+    throw new Error('approveGemini requires the native Swift AX helper (run: gtask build-ax)');
+  }
+  const args = ['approve', '--decision', String(decision || 'allow')];
+  if (label) args.push('--label', String(label));
+  if (conversationId) args.push('--conversation', String(conversationId));
+  if (!restoreFocus) args.push('--no-restore-focus');
+  return withUiLockSync(() => runSwiftAx(args));
 }
 
 export function sendToGemini({

@@ -5,50 +5,47 @@ description: Dispatch planned tasks from Antigravity CLI (agy) / herdr to Gemini
 
 # Gemini Task Bridge (`gtask`)
 
-Use `gtask` to dispatch tasks from Antigravity CLI (`agy`) to **Gemini Mac App Task Mode**, either directly or as a monitored **Herdr** agent pane.
+Use `gtask` to dispatch planned tasks from Antigravity CLI (`agy`) or other coding CLIs to **Gemini Mac App Task Mode**, exposing it as a monitored **Herdr** agent pane.
 
-## Mode 1: Inside Herdr (Recommended when orchestrating with `herdr`)
+> **MANDATORY RULE inside Herdr (`HERDR_ENV=1`)**:
+> Whenever you are running inside Herdr (`HERDR_ENV=1`), you **MUST** use **Mode 1** (`herdr tab create` + `gtask herdr-agent` + `gtask herdr-prompt`).
+> **NEVER** use standalone `gtask dispatch --wait` inside Herdr — bypassing Herdr hides live agent status from the user and disables `gtask herdr-agent`'s automatic bypass approval loop.
 
-Start one or more dedicated Gemini worker panes (with `--new`, multiple workers can run concurrently against the same `Gemini.app` via `gtask`'s short UI lock and per-conversation `AXIdentifier` tracking):
+## Mode 1: Inside Herdr (Required whenever `HERDR_ENV=1`)
 
-```bash
-gtask herdr-agent --workspace "$PWD" --name gemini-worker --new
-```
+1. Check if a `gemini-app` worker is already running for this workspace in Herdr:
+   ```bash
+   HERDR_ENV=1 herdr agent list
+   ```
+2. If none is running for this workspace, start one (or multiple `--new` workers for concurrent tasks) in background Herdr tabs:
+   ```bash
+   HERDR_ENV=1 herdr tab create --workspace "$HERDR_WORKSPACE_ID" --label gemini-worker --cwd "$PWD" --no-focus
+   # Replace <pane_id> with .result.root_pane.pane_id from above:
+   HERDR_ENV=1 herdr pane run <pane_id> "gtask herdr-agent --name gemini-worker --new"
+   ```
+   > **Concurrency**: Multiple `gtask herdr-agent --new` workers (e.g. `gemini-worker-1`, `gemini-worker-2`) can run concurrently against the same `Gemini.app` — `gtask` serializes the 1–2s UI delivery via an atomic lock and tracks each conversation independently by `sidebar.conversation.c_*` ID. Read-only/review workers may share `$PWD`; workers that **edit files** must each use an isolated `--workspace` (e.g. a `git worktree`).
+3. Write the task plan to `.gtask/plan-<name>.md`, then dispatch and wait via native Herdr lifecycle events (optionally pass `--image` / `--attach` or frontmatter `images:` to upload reference images via Gemini.app):
+   ```bash
+   gtask herdr-prompt gemini-worker "@file .gtask/plan-<name>.md" --wait --timeout 900
+   # With reference images (repeatable):
+   gtask herdr-prompt gemini-worker "@file .gtask/plan-<name>.md" --image docs/ref1.jpg --image docs/ref2.png --wait --timeout 900
+   ```
+   (Note: `herdr agent prompt` only targets built-in `interactive_ready` agents; `gtask herdr-prompt` wraps `herdr pane run` + `herdr agent wait` + `herdr agent read`. With raw `herdr pane run`, you can also pass `@image path/to/ref.jpg @file .gtask/plan-<name>.md`, or declare `images:` in the `.md` YAML frontmatter.)
 
-> **Concurrency rule**: Multiple concurrent read-only/review workers may share `$PWD`. If concurrent workers **edit files**, give each worker an isolated `--workspace` (e.g. a `git worktree`) so edits do not collide.
+Herdr automatically shows live `working` / `blocked` / `idle` states and desktop notifications. `gtask herdr-agent` runs in bypass mode (auto-approving Gemini.app inline confirmation cards in the background via `AXPress`, logged as `[AUTO-APPROVED]`, falling back to Herdr `blocked` only after 2 failed attempts or an OS-level dialog that cannot be cleared). Set `GTASK_DEFAULT_MODEL` in your shell environment (or pass `--model <name>`) to auto-switch models on dispatch.
 
-Then dispatch and monitor cleanly (note: `herdr agent prompt` only targets built-in `interactive_ready` agents, so use `gtask herdr-prompt` or `herdr pane run` + `herdr agent wait` + `herdr agent read`):
-
-```bash
-HERDR_ENV=1 herdr agent list
-gtask herdr-prompt gemini-worker "@file docs/task-<name>.md" --wait --timeout 900
-# With reference images uploaded via Gemini.app:
-gtask herdr-prompt gemini-worker "@file docs/task-<name>.md" --image docs/ref1.jpg --image docs/ref2.png --wait --timeout 900
-```
-
-Or with raw Herdr primitives (inline `@image <path>` or YAML frontmatter `images:` in the task `.md` file also uploads attachments):
-
-```bash
-HERDR_ENV=1 herdr pane run <pane_id> "@image docs/ref1.jpg @file docs/task-<name>.md"
-HERDR_ENV=1 herdr agent wait gemini-worker --until working --timeout 5000
-HERDR_ENV=1 herdr agent wait gemini-worker --timeout 900000
-HERDR_ENV=1 herdr agent read gemini-worker
-```
-
-Herdr will automatically show live `working` / `blocked` (approval needed) / `idle` states and desktop notifications.
-
-## Mode 2: Standalone CLI Dispatch & Conversation Diagnostics
+## Mode 2: Diagnostics & Non-Herdr Fallback (Only when `HERDR_ENV!=1`)
 
 ```bash
 gtask doctor
 gtask conversations
-gtask dispatch --file docs/task-<name>.md --image docs/ref1.jpg --workspace "$PWD" --dry-run
-gtask dispatch --file docs/task-<name>.md --image docs/ref1.jpg --workspace "$PWD" --new --wait --timeout 900
 gtask switch <conversation-id>
 gtask read-last --via-copy --conversation <conversation-id>
 gtask save-images --out docs/generated --prefix hero --conversation <conversation-id>
+# Non-Herdr standalone dispatch only (do NOT use when HERDR_ENV=1):
+gtask dispatch --file .gtask/plan-<name>.md --workspace "$PWD" --new --wait --timeout 900
 ```
 
 ## Review
 
-After `.gtask/done/<task-id>.md` arrives, read the receipt and verify changes via `git status` and `git diff`.
+After `.gtask/done/<task-id>.md` arrives (or `herdr-prompt` returns), read the receipt and verify changes via `git status` and `git diff`.

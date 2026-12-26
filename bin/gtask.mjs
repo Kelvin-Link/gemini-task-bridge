@@ -189,6 +189,10 @@ async function main() {
         console.log(`Attached folder  : ${ui.attachedContext || '(none detected)'}`);
         console.log(`Plan status      : ${ui.planStatus || '(idle / none)'}${ui.hasStopButton ? ' [generating]' : ''}`);
         console.log(`Copy buttons     : ${ui.copyButtonCount}`);
+        if (ui.needsApproval) {
+          console.log(`Approval needed  : YES (${ui.approvalReason || (ui.approvalButtons || []).join('/')})`);
+          if (ui.approvalPrompt) console.log(`Approval prompt  : ${ui.approvalPrompt}`);
+        }
         if (ui.failedTurnError) console.log(`Turn error       : ${ui.failedTurnError}`);
       }
     }
@@ -202,7 +206,11 @@ async function main() {
     } else {
       console.log(`Running          : ${info.running}`);
       console.log(`Window           : ${info.windowTitle || '(none)'}`);
-      console.log(`Conversation ID  : ${info.activeConversationId || '(none)'}`);
+      console.log(`Conversation ID  : ${info.activeConversationId || '(none)'}${info.activeConversationStatus ? ` [${info.activeConversationStatus}]` : ''}`);
+      if (info.needsApproval) {
+        console.log(`Approval needed  : YES (${info.approvalReason || (info.approvalButtons || []).join('/')})`);
+        if (info.approvalPrompt) console.log(`Approval prompt  : ${info.approvalPrompt}`);
+      }
       console.log(`Composer ready   : ${info.hasComposer} (${info.composerDescription || ''})`);
       console.log(`Mode             : ${info.isAntigravityMode ? 'Antigravity' : info.isTaskMode ? 'Task Mode' : 'Chat / Active'}`);
       console.log(`Model            : ${info.selectedModel || (info.hasModelSelector ? '(unknown)' : '(none)')}`);
