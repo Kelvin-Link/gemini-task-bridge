@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { SWIFT_AX_BIN, SWIFT_AX_SRC, buildSwiftAx } from '../src/ax.mjs';
 import {
   HerdrReporter,
   promptHerdrWorker,
@@ -384,9 +384,13 @@ test('stepAutoApprove keeps working on 1st failure, trips circuit breaker on 2nd
 });
 
 test('bin/gemini-ax selftest passes all pure Swift unit checks', () => {
-  const __dirname = path.dirname(fileURLToPath(import.meta.url));
-  const axBin = path.resolve(__dirname, '../bin/gemini-ax');
-  const raw = execFileSync(axBin, ['selftest'], { encoding: 'utf8' });
+  const needsBuild =
+    !fs.existsSync(SWIFT_AX_BIN) ||
+    fs.statSync(SWIFT_AX_SRC).mtimeMs > fs.statSync(SWIFT_AX_BIN).mtimeMs;
+  if (needsBuild) {
+    buildSwiftAx();
+  }
+  const raw = execFileSync(SWIFT_AX_BIN, ['selftest'], { encoding: 'utf8' });
   const parsed = JSON.parse(raw);
   assert.equal(parsed.ok, true, `selftest failures: ${JSON.stringify(parsed.failures)}`);
   assert.equal(parsed.failed, 0);
