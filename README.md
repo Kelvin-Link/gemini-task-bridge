@@ -83,7 +83,7 @@ gtask read-last --via-copy --conversation sidebar.conversation.c_xxxxxxxx
   <img src="./docs/assets/scene-4-herdr.jpg" alt="Herdr multi-worker digital ranch console" width="560" />
 </p>
 
-**No Herdr required** for any core CLI feature. If you already orchestrate agents with `herdr`, `gtask herdr-agent` turns each Gemini chat into a first-class monitored worker with live `idle` / `working` / `blocked` status lights and desktop approval alerts.
+**No Herdr required** for any core CLI feature. If you already orchestrate agents with `herdr`, `gtask herdr-agent` turns each Gemini chat into a first-class monitored worker with live `idle` / `working` / `blocked` status lights, foreground & background approval detection (auto-confirming inline cards in the background via `AXPress` with a 2-attempt circuit breaker), and desktop alerts when human intervention is needed.
 
 ```bash
 gtask herdr-agent --name gemini-worker --new
@@ -259,7 +259,7 @@ gtask herdr-prompt gemini-worker "@file .gtask/plan-demo.md" --image docs/ref.jp
   - Does **not** reverse-engineer private APIs/RPCs, capture traffic, or modify `/Applications/Gemini.app`.
   - Does **not** extract, store, or proxy cookies, OAuth tokens, or account credentials.
   - Does **not** support multi-account rotation, credential sharing, or rate-limit/quota circumvention.
-  - Does **not** bypass Gemini's interactive safety approval prompts (surfaces `blocked` state for human confirmation).
+  - Does **not** bypass macOS OS-level permission dialogs or hidden authorization checks (standalone `gtask dispatch` never auto-clicks inline approval cards; in `gtask herdr-agent` worker mode, inline confirmation cards are auto-confirmed via `AXPress` with `[AUTO-APPROVED]` audit logging and a 2-attempt circuit breaker that falls back to Herdr's `blocked` state for human confirmation).
 
 ## Development & License
 

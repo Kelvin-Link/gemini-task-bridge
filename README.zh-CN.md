@@ -83,7 +83,7 @@ gtask read-last --via-copy --conversation sidebar.conversation.c_xxxxxxxx
   <img src="./docs/assets/scene-4-herdr.jpg" alt="数字牧场指挥台：Herdr 多 Worker 状态灯与审批提醒" width="560" />
 </p>
 
-**不装 Herdr 也能用全部核心功能**。如果你本来就用 `herdr`（名副其实的“牧羊人”）编排多 Agent，`gtask herdr-agent` 会把每个 Gemini 对话变成受监控的羊群 Worker，自带 `idle` / `working` / `blocked` 状态灯与安全审批桌面提醒。
+**不装 Herdr 也能用全部核心功能**。如果你本来就用 `herdr`（名副其实的“牧羊人”）编排多 Agent，`gtask herdr-agent` 会把每个 Gemini 对话变成受监控的羊群 Worker，自带 `idle` / `working` / `blocked` 状态灯、前后台审批卡片实时检测（支持通过 `AXPress` 后台自动确认内联卡片并带 2 次失败熔断）以及需要人工介入时的桌面提醒。
 
 ```bash
 gtask herdr-agent --name gemini-worker --new
@@ -259,7 +259,7 @@ gtask herdr-prompt gemini-worker "@file .gtask/plan-demo.md" --image docs/ref.jp
   - **不**逆向任何私有 API / RPC，**不**抓包或拦截流量，**不**修改 `/Applications/Gemini.app`。
   - **不**读取、存储或转发任何 Cookie、OAuth Token 或账号凭据。
   - **不**支持多账号轮询、凭据共享、商业转售或任何形式的限流/配额绕过。
-  - **不**绕过 Gemini 的人工安全确认弹窗（遇到审批时上报 `blocked` 交由人工确认）。
+  - **不**绕过 macOS 系统级权限弹窗或隐藏式授权（独立 `gtask dispatch` 不会自动点击内联审批卡片；在 `gtask herdr-agent` 托管 Worker 模式下，会通过公开 `AXPress` 后台确认内联卡片并记录 `[AUTO-APPROVED]` 日志，连续 2 次未消除或遇到系统级弹窗时自动熔断并上报 Herdr `blocked` 交由人工确认）。
 
 ## 开发与开源协议
 

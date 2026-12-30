@@ -1,6 +1,6 @@
 {
   "name": "gemini-task-bridge",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Unofficial local macOS CLI bridge for Gemini Mac App (Task Mode & image generation) — wire it into Claude Code, Antigravity, Codex, Cursor, shell, and optionally Herdr.",
   "license": "MIT",
   "type": "module",
