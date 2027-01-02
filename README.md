@@ -180,6 +180,7 @@ Because macOS isolates Accessibility (`AXUIElement`) windows whenever the screen
 | `gtask dispatch [options]` | Write `.gtask/inbox/<id>.md` and deliver to Gemini (`--file`, `--prompt`, `--image`, `--new`, `--wait`, `--direct`) |
 | `gtask wait <task-id>` | Wait for `.gtask/done/<task-id>.md` receipt |
 | `gtask status` | List pending & completed tasks in `.gtask/` |
+| `gtask clean [options]` | Safely clean cached `.gtask/` files (completed tasks & logs by default; supports `--dry-run`, `--keep <n>`, `--older-than <dur>`, `--plans`, `--include-pending`, `--all`, `--purge`) |
 | `gtask conversations` | List sidebar conversations with unique `sidebar.conversation.c_*` IDs and status |
 | `gtask switch <id>` | Switch Gemini in the background to a specific conversation ID |
 | `gtask read-last [--via-copy]` | Read latest reply preview or full text via Copy button |

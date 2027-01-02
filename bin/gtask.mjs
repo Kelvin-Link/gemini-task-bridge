@@ -15,6 +15,8 @@ import {
   writeTaskBrief,
   buildDispatchPrompt,
   listTasks,
+  cleanProtocolCache,
+  formatBytes,
 } from '../src/protocol.mjs';
 import {
   checkGeminiEnvironment,
@@ -82,6 +84,23 @@ Usage:
   gtask status [--workspace <dir>] [--json]
       List pending and completed tasks in .gtask/.
 
+  gtask clean [workspace] [options]
+      Clean cached protocol files in .gtask/ (by default removes completed tasks & logs,
+      while preserving pending tasks, root plan-*.md files, README.md, and custom files).
+      Options:
+        --workspace <dir>      Target workspace directory (default: cwd)
+        --dry-run              Preview files to remove without deleting anything
+        --keep <n>             Keep the N most recently completed tasks
+        --older-than <dur>     Only remove items older than duration (e.g. 7d, 24h, 30m, 7)
+        --include-pending      Also remove pending inbox tasks without a done receipt
+        --plans                Also remove root .gtask/plan-*.md files
+        --no-logs              Keep files inside .gtask/logs/
+        --all                  Remove completed + pending tasks, logs, and root plan-*.md files
+        --purge                Remove the entire .gtask/ directory (requires --force if pending tasks exist)
+        --force                Allow --purge when pending tasks exist
+        --no-lock              Skip stale UI lock cleanup in temp dir
+        --json                 Output structured JSON
+
   gtask read-last [--via-copy] [--conversation <id>] [--json]
       Read the latest response from the active Gemini window (or a specific conversation ID).
 
@@ -139,8 +158,53 @@ function out(data, asJson) {
   }
 }
 
+const BOOLEAN_FLAGS = [
+  'version',
+  'v',
+  'help',
+  'h',
+  'json',
+  'ensure-sidebar',
+  'via-copy',
+  'all',
+  'optional',
+  'with-orchestrator',
+  'wait',
+  'direct',
+  'new',
+  'task-mode',
+  'attach-folder',
+  'trust-folder',
+  'submit',
+  'restore-focus',
+  'dry-run',
+  'include-pending',
+  'plans',
+  'logs',
+  'purge',
+  'force',
+  'lock',
+];
+
+const CLEAN_ALLOWED_FLAGS = new Set([
+  'workspace',
+  'dry-run',
+  'keep',
+  'older-than',
+  'include-pending',
+  'plans',
+  'logs',
+  'all',
+  'purge',
+  'force',
+  'lock',
+  'json',
+]);
+
 async function main() {
-  const { positionals, flags, multiFlags } = parseArgs(process.argv.slice(2));
+  const { positionals, flags, multiFlags } = parseArgs(process.argv.slice(2), {
+    booleanFlags: BOOLEAN_FLAGS,
+  });
   const cmd = positionals[0];
 
   if (flags.version || flags.v || cmd === 'version') {
@@ -294,6 +358,102 @@ async function main() {
     return;
   }
 
+  if (cmd === 'clean') {
+    const unknownFlags = Object.keys(flags).filter((k) => !CLEAN_ALLOWED_FLAGS.has(k));
+    if (unknownFlags.length > 0) {
+      console.error(
+        `Error: unknown flag(s) for "gtask clean": ${unknownFlags.map((f) => `--${f}`).join(', ')}. Run "gtask help" for valid options.`
+      );
+      process.exit(2);
+    }
+    if (positionals.length > 2) {
+      console.error(
+        `Error: unexpected extra argument(s) for "gtask clean": ${positionals.slice(2).join(' ')}`
+      );
+      process.exit(2);
+    }
+    if (flags.workspace !== undefined) {
+      if (typeof flags.workspace !== 'string' || !flags.workspace.trim()) {
+        console.error('Error: --workspace requires a directory path.');
+        process.exit(2);
+      }
+      if (positionals[1]) {
+        console.error('Error: specify workspace either as a positional argument or with --workspace, not both.');
+        process.exit(2);
+      }
+    }
+
+    const workspace = path.resolve(flags.workspace || positionals[1] || process.cwd());
+    const res = cleanProtocolCache(workspace, {
+      dryRun: Boolean(flags['dry-run']),
+      keep: flags.keep,
+      olderThan: flags['older-than'],
+      includePending: Boolean(flags['include-pending']),
+      includeLogs: flags.logs !== false,
+      includePlans: Boolean(flags.plans),
+      all: Boolean(flags.all),
+      purge: Boolean(flags.purge),
+      force: Boolean(flags.force),
+      cleanStaleLock: flags.lock !== false,
+    });
+
+    if (asJson) {
+      out(res, true);
+      return;
+    }
+
+    const prefix = res.dryRun ? '[dry-run] ' : '';
+    if (!res.exists) {
+      console.log(`${prefix}Nothing to clean (no .gtask directory in ${res.workspace}).`);
+    } else if (res.deleted.length === 0) {
+      console.log(`${prefix}Nothing matched for cleanup in ${res.baseDir}.`);
+    } else {
+      const verb = res.dryRun ? 'Would remove' : 'Removed';
+      console.log(
+        `${prefix}${verb} ${res.counts.deletedFiles} file(s) (${formatBytes(res.freedBytes)}) in ${res.baseDir}:`
+      );
+      const previewLimit = 30;
+      for (const item of res.deleted.slice(0, previewLimit)) {
+        const tag = `[${item.category}]`.padEnd(18);
+        console.log(`  ${tag} ${item.relPath} (${formatBytes(item.size)})`);
+      }
+      if (res.deleted.length > previewLimit) {
+        console.log(`  ... and ${res.deleted.length - previewLimit} more entry(s) (use --json for full list)`);
+      }
+    }
+
+    if (res.staleLock?.cleaned) {
+      console.log(`Cleaned stale UI lock: ${res.staleLock.lockPath}`);
+    } else if (res.staleLock?.wouldClean) {
+      console.log(`${prefix}Would clean stale UI lock: ${res.staleLock.lockPath}`);
+    }
+
+    if (res.mode === 'purge' && res.dryRun && !res.options.force && res.counts.pendingTasksDeleted > 0) {
+      console.log(
+        `Note: ${res.counts.pendingTasksDeleted} pending task(s) exist (executing --purge requires --force).`
+      );
+    }
+    if (res.counts.keptTasks > 0) {
+      console.log(`Kept ${res.counts.keptTasks} most recent completed task(s) (--keep).`);
+    }
+    if (res.counts.pendingSkipped > 0) {
+      console.log(
+        `Kept ${res.counts.pendingSkipped} pending task(s) (use --include-pending or --all to clean).`
+      );
+    }
+    if (res.counts.plansSkipped > 0) {
+      console.log(
+        `Kept ${res.counts.plansSkipped} plan-*.md file(s) in .gtask/ (use --plans or --all to clean).`
+      );
+    }
+    if (res.counts.customSkipped > 0) {
+      console.log(
+        `Kept ${res.counts.customSkipped} custom item(s) in .gtask/ (use --purge to remove entire .gtask/).`
+      );
+    }
+    return;
+  }
+
   if (cmd === 'read-last') {
     const res = readLastResponse({
       viaCopy: Boolean(flags['via-copy']),
@@ -374,6 +534,21 @@ async function main() {
       const dstDir = path.join(destBase, skillName);
       if (!fs.existsSync(srcDir)) {
         throw new Error(`Bundled skill not found: ${srcDir}`);
+      }
+      let dstLstat = null;
+      try {
+        dstLstat = fs.lstatSync(dstDir);
+      } catch (err) {
+        if (err?.code !== 'ENOENT') throw err;
+      }
+      if (dstLstat) {
+        if (dstLstat.isSymbolicLink() && !fs.existsSync(dstDir)) {
+          // Remove dangling symlink so mkdirSync + cpSync can recreate cleanly
+          fs.unlinkSync(dstDir);
+        } else if (fs.existsSync(dstDir) && fs.realpathSync(dstDir) === fs.realpathSync(srcDir)) {
+          installed.push(dstDir);
+          continue;
+        }
       }
       fs.mkdirSync(dstDir, { recursive: true });
       fs.cpSync(srcDir, dstDir, { recursive: true, force: true });

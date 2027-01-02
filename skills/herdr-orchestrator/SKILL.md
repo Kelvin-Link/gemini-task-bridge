@@ -70,4 +70,6 @@ Use this workflow in the main `agy` session inside `herdr`. Pair it with the
 - Never modify live/production environments or merge before user approval.
 - Verify on real dev servers/runtime — never build fake static HTML mirrors.
 - Clean up temporary Herdr tabs, temporary dev servers, worktrees, merged
-  branches, and temporary exploration prototypes after merge.
+  branches, temporary exploration prototypes, and stale `.gtask/` cache via
+  `gtask clean --keep 5` (or `gtask clean --plans`; avoid raw `rm -rf .gtask`)
+  after merge.

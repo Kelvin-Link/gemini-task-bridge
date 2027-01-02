@@ -180,6 +180,7 @@ gtask dispatch --file scripts/sample-task.md --workspace "$PWD" --new --wait --t
 | `gtask dispatch [options]` | 生成 `.gtask/inbox/<id>.md` 并投递到 Gemini（支持 `--file`、`--prompt`、`--image`、`--new`、`--wait`、`--direct`） |
 | `gtask wait <task-id>` | 等待 `.gtask/done/<task-id>.md` 回执文件 |
 | `gtask status` | 查看 `.gtask/` 下进行中与已完成的任务列表 |
+| `gtask clean [options]` | 安全清理 `.gtask/` 历史缓存（默认仅清理已完成任务与日志；支持 `--dry-run`、`--keep <n>`、`--older-than <dur>`、`--plans`、`--include-pending`、`--all`、`--purge`） |
 | `gtask conversations` | 列出侧边栏会话及唯一 `sidebar.conversation.c_*` ID 与后台状态 |
 | `gtask switch <id>` | 后台无焦点切换到指定会话 ID |
 | `gtask read-last [--via-copy]` | 读取最后一条回复预览或通过复制按钮读取全文 |

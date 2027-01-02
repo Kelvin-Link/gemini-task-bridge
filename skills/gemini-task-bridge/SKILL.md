@@ -46,6 +46,20 @@ gtask save-images --out docs/generated --prefix hero --conversation <conversatio
 gtask dispatch --file .gtask/plan-<name>.md --workspace "$PWD" --new --wait --timeout 900
 ```
 
+## Cache Cleanup
+
+When cleaning historical `.gtask/` files, **prefer `gtask clean` over `rm -rf .gtask`** so pending tasks from concurrent workers and custom output files in `.gtask/` are preserved safely:
+
+```bash
+gtask clean --dry-run --json            # Preview what would be removed
+gtask clean                             # Default: completed inbox/done pairs + logs + stale UI lock
+gtask clean --keep 5                    # Keep the 5 most recent completed tasks
+gtask clean --older-than 7d --plans     # Remove items older than 7 days (including root .gtask/plan-*.md)
+gtask clean --all                       # Remove completed + pending tasks, logs, and plan-*.md (keeps custom files & README)
+# Only when the user explicitly asks to remove the entire .gtask/ directory:
+gtask clean --purge --force
+```
+
 ## Review
 
 After `.gtask/done/<task-id>.md` arrives (or `herdr-prompt` returns), read the receipt and verify changes via `git status` and `git diff`.

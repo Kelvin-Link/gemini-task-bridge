@@ -5,11 +5,13 @@ import { spawnSync } from 'node:child_process';
 /**
  * Minimal zero-dependency CLI flag parser.
  * Supports: --flag, --no-flag, --key value, --key=value, repeatable flags (multiFlags), positional args.
+ * Pass `{ booleanFlags: ['dry-run', ...] }` so boolean flags never swallow subsequent positional arguments.
  */
-export function parseArgs(argv) {
+export function parseArgs(argv, { booleanFlags = [] } = {}) {
   const positionals = [];
   const flags = {};
   const multiFlags = {};
+  const boolSet = new Set(booleanFlags);
 
   const recordValue = (key, val) => {
     flags[key] = val;
@@ -34,7 +36,7 @@ export function parseArgs(argv) {
       } else {
         const key = arg.slice(2);
         const next = argv[i + 1];
-        if (next !== undefined && !next.startsWith('-')) {
+        if (!boolSet.has(key) && next !== undefined && !next.startsWith('-')) {
           recordValue(key, next);
           i++;
         } else {
@@ -46,7 +48,7 @@ export function parseArgs(argv) {
     if (arg.startsWith('-') && arg.length === 2) {
       const key = arg.slice(1);
       const next = argv[i + 1];
-      if (next !== undefined && !next.startsWith('-')) {
+      if (!boolSet.has(key) && next !== undefined && !next.startsWith('-')) {
         recordValue(key, next);
         i++;
       } else {
